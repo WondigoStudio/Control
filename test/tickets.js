@@ -62,4 +62,26 @@ for (const bad of ['', '{', 'http' + cdn.slice(5), cdn.replace('.yandex.net', '.
 assert.deepStrictEqual(parseHallplan(JSON.stringify({ result: { hallplan: { levels: [{ name: 'Взрослый', availableSeatCount: 354, prices: [{ currencyCode: 'kzt', value: 2500000 }] }] } } })),
   [{ name: 'Взрослый', remaining: 354, value: 2500000, currency: 'kzt' }]);
 assert.strictEqual(parseEventSessions(JSON.stringify({ result: { venues: { items: [{ sessions: [{ id: 7, sessionDate: 'd', availableSeatCount: 3, prices: [] }] }] } } }))[0].id, '7');
-console.log('ok');
+
+// сжатый ответ, как у CDN Яндекса: через настоящий HTTP
+const http = require('http');
+const zlib = require('zlib');
+const { timingFetch } = require('../timingFetch');
+const plan = JSON.stringify({ result: { hallplan: { levels: [{ name: 'Детский', availableSeatCount: 144, prices: [{ currencyCode: 'kzt', value: 1500000 }] }] } } });
+const PACK = { gzip: zlib.gzipSync, br: zlib.brotliCompressSync, deflate: zlib.deflateSync, '': (b) => Buffer.from(b) };
+const srv = http.createServer((req, res) => {
+  const enc = req.url.slice(1);
+  if (enc === 'broken') { res.writeHead(200, { 'content-encoding': 'gzip' }); return res.end('не архив'); }
+  res.writeHead(200, enc ? { 'content-encoding': enc } : {});
+  res.end(PACK[enc](plan));
+}).listen(0, '127.0.0.1', async () => {
+  const at = (p) => `http://127.0.0.1:${srv.address().port}/${p}`;
+  for (const enc of Object.keys(PACK)) {
+    assert.strictEqual(parseHallplan((await timingFetch(at(enc), { decode: true })).body)[0].remaining, 144, enc || 'без сжатия');
+  }
+  assert.notStrictEqual((await timingFetch(at('gzip'))).body, plan, 'обычные мониторы ответ не распаковывают');
+  await assert.rejects(timingFetch(at('broken'), { decode: true }), /распаковать/);
+  srv.close();
+  console.log('ok');
+  process.exit(0);
+});
