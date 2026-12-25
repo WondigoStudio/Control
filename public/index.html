@@ -76,7 +76,15 @@
           <label for="f_ticketThreshold">Сообщить, когда билетов станет меньше</label>
           <input type="number" id="f_ticketThreshold" value="100" min="0">
           <div style="font-size:11px;color:var(--text-dim);margin-top:6px;line-height:1.5;">
-            Ещё придёт сообщение, если билеты закончатся, продажа закроется или откроется снова. Считается общий остаток, без деления на виды билетов.
+            Ещё придёт сообщение, если появится новая цена или новый день, билеты закончатся, продажа закроется или откроется снова.
+          </div>
+        </div>
+
+        <div class="form-row" id="row_ticketStep" hidden>
+          <label for="f_ticketStep">Сообщать об изменении остатка от, билетов</label>
+          <input type="number" id="f_ticketStep" value="1" min="0">
+          <div style="font-size:11px;color:var(--text-dim);margin-top:6px;line-height:1.5;">
+            1: о каждом уменьшении и увеличении, не чаще одного сообщения за проверку. 10: когда набралось 10 билетов. 0: не сообщать.
           </div>
         </div>
 
@@ -277,6 +285,22 @@
           <div class="tickets-note" id="ticketsNote"></div>
         </div>
         <div class="tickets-chart" id="ticketsChart"></div>
+        <h3 class="section-label">По категориям</h3>
+        <div class="tickets-cats" id="ticketsCats"></div>
+        <details class="tickets-table">
+          <summary>Обновить остаток по категориям</summary>
+          <div class="tickets-update">
+            <p>Число по каждой категории Яндекс показывает только после проверки на бота, поэтому Control не может брать его сам.</p>
+            <ol>
+              <li>Откройте страницу билетов, нажмите F12 и выберите «Сеть» (Network).</li>
+              <li>Обновите страницу и найдите строку <code>hallplan</code>.</li>
+              <li>Скопируйте содержимое вкладки «Ответ» и вставьте сюда.</li>
+            </ol>
+            <input type="text" id="ticketsCatsInput" aria-label="Ответ hallplan или ссылка из него" placeholder='{"status":"completed","url":"https://..."}'>
+            <button class="sort-btn" id="ticketsCatsBtn">Обновить</button>
+            <div class="tickets-update-msg" id="ticketsCatsMsg" role="status"></div>
+          </div>
+        </details>
         <details class="tickets-table">
           <summary>Таблица изменений</summary>
           <div id="ticketsTable"></div>

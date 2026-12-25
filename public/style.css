@@ -1121,3 +1121,14 @@ html, body {
 .db-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .sort-btn.danger { color: var(--down); }
 .sort-btn:disabled { opacity: 0.5; cursor: default; }
+
+.tickets-cats { margin-bottom: 14px; }
+.tickets-cat { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--panel-border); }
+.tickets-cat__name { font-size: 14px; overflow-wrap: anywhere; }
+.tickets-cat__value { font-size: 20px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.tickets-cat__value .tickets-note { font-weight: 400; }
+.tickets-cats > .tickets-note { margin-top: 10px; line-height: 1.5; }
+.tickets-table > .tickets-update { max-height: none; font-size: 13px; line-height: 1.5; }
+.tickets-update ol { padding-left: 20px; }
+.tickets-update input { width: 100%; padding: 9px 10px; margin-bottom: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--panel-border); border-radius: 6px; font-size: 13px; }
+.tickets-table > .tickets-update > div { display: block; border: 0; min-height: 20px; color: var(--unknown); }

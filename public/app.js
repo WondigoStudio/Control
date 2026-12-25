@@ -41,6 +41,7 @@ function updateFormFieldsVisibility() {
   document.getElementById('f_urlLabel').textContent = isTickets ? 'Ссылка на виджет Яндекс Билетов' : 'URL';
   document.getElementById('f_url').placeholder = isTickets ? 'https://widget.afisha.yandex.kz/w/sessions/...?clientKey=...' : 'https://example.com';
   document.getElementById('row_ticketThreshold').hidden = !isTickets;
+  document.getElementById('row_ticketStep').hidden = !isTickets;
   for (const id of ['row_hosting', 'row_recovery', 'row_failover']) document.getElementById(id).hidden = isTickets;
   document.getElementById('row_botToken').hidden = type !== 'telegram_bot';
   document.getElementById('row_expectedStatus').hidden = type !== 'http';
@@ -67,6 +68,7 @@ async function openMonitorForm(monitor) {
   document.getElementById('f_type').value = monitor ? monitor.type : 'http';
   document.getElementById('f_url').value = monitor && monitor.url ? monitor.url : '';
   document.getElementById('f_ticketThreshold').value = monitor && monitor.tickets && Number.isInteger(monitor.tickets.threshold) ? monitor.tickets.threshold : 100;
+  document.getElementById('f_ticketStep').value = monitor && monitor.tickets && Number.isInteger(monitor.tickets.changeStep) ? monitor.tickets.changeStep : 1;
   document.getElementById('f_botToken').value = monitor && monitor.botToken ? monitor.botToken : '';
   document.getElementById('f_intervalSec').value = monitor && monitor.intervalSec ? monitor.intervalSec : 60;
   document.getElementById('f_timeoutMs').value = monitor && monitor.timeoutMs ? monitor.timeoutMs : 8000;
@@ -147,7 +149,8 @@ function buildMonitorPayload() {
   } else if (type === 'tickets') {
     payload.url = document.getElementById('f_url').value.trim();
     const threshold = parseInt(document.getElementById('f_ticketThreshold').value, 10);
-    payload.tickets = { threshold: Number.isNaN(threshold) ? 100 : threshold };
+    const changeStep = parseInt(document.getElementById('f_ticketStep').value, 10);
+    payload.tickets = { threshold: Number.isNaN(threshold) ? 100 : threshold, changeStep: Number.isNaN(changeStep) ? 1 : changeStep };
   } else {
     payload.botToken = document.getElementById('f_botToken').value.trim();
   }
@@ -757,6 +760,7 @@ async function renderTickets(m) {
   const table = document.getElementById('ticketsTable');
   chart.replaceChildren();
   table.replaceChildren();
+  renderTicketCategories(data && data.categories, samples.length ? samples[samples.length - 1].remaining : null);
   if (!samples.length) {
     now.textContent = '—';
     note.textContent = data && data.error ? data.error : 'Данных пока нет: появятся после первой удачной проверки.';
@@ -788,6 +792,50 @@ async function renderTickets(m) {
     table.append(row);
   }
 }
+
+function renderTicketCategories(cats, total) {
+  const box = document.getElementById('ticketsCats');
+  const div = (cls, text) => { const d = document.createElement('div'); d.className = cls; if (text !== undefined) d.textContent = text; return d; };
+  if (!cats || !cats.items.length) { box.replaceChildren(div('tickets-note', 'Категории появятся после ближайшей проверки.')); return; }
+  const signs = { kzt: '₸', rub: '₽', byn: 'Br' };
+  const rows = cats.items.map((c) => {
+    const row = div('tickets-cat');
+    const left = div('');
+    left.append(div('tickets-cat__name', c.name || 'Название неизвестно'));
+    const price = c.value === null ? 'цена не указана' : `${(c.value / 100).toLocaleString('ru-RU')} ${signs[c.currency] || c.currency.toUpperCase()}`;
+    left.append(div('tickets-note', [price, c.isNew ? 'новая категория' : '', c.onSale ? '' : 'сейчас не продаётся'].filter(Boolean).join(' · ')));
+    const right = div('tickets-cat__value', c.remaining === null ? '—' : c.remaining.toLocaleString('ru-RU'));
+    if (c.change) right.append(div('tickets-note', `${c.change > 0 ? '+' : '−'}${Math.abs(c.change).toLocaleString('ru-RU')}`));
+    row.append(left, right);
+    return row;
+  });
+  let note = 'Остаток по категориям ещё не загружен, показаны только цены.';
+  if (cats.updatedAt) {
+    const sum = cats.items.reduce((a, c) => a + (c.remaining || 0), 0);
+    note = `Числа на ${fmtTime(cats.updatedAt)}, сами не обновляются.`;
+    if (cats.previousAt) note += ` Изменения показаны с ${fmtTime(cats.previousAt)}.`;
+    if (total !== null && total !== sum) note += ` Тогда всего было ${sum.toLocaleString('ru-RU')}, сейчас ${total.toLocaleString('ru-RU')}.`;
+  }
+  box.replaceChildren(...rows, div('tickets-note', note));
+}
+
+document.getElementById('ticketsCatsBtn').addEventListener('click', async () => {
+  if (!currentMonitor) return;
+  const m = currentMonitor;
+  const input = document.getElementById('ticketsCatsInput');
+  const msg = document.getElementById('ticketsCatsMsg');
+  const btn = document.getElementById('ticketsCatsBtn');
+  btn.disabled = true;
+  msg.textContent = 'Загружаю…';
+  try {
+    const res = await fetch(`/api/monitors/${m.id}/tickets/categories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: input.value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `ошибка ${res.status}`);
+    input.value = '';
+    msg.textContent = 'Готово, категории обновлены.';
+    await renderTickets(m);
+  } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
+});
 
 function drawTicketsChart(box, samples, threshold, hours) {
   const W = Math.max(box.clientWidth || 600, 280);

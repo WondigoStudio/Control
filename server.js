@@ -11,7 +11,7 @@ const { checkMultiLocation } = require('./multiLocationCheck');
 const { checkTrend } = require('./trendDetection');
 const { maybeSendInactivityReport, touchActivity } = require('./inactivityReport');
 const { runCrawl, getCrawlProgress } = require('./crawler');
-const { parseTicketUrl, thresholdOf, MIN_INTERVAL_SEC } = require('./tickets');
+const { updateCategories, categoriesView, parseTicketUrl, thresholdOf, MIN_INTERVAL_SEC } = require('./tickets');
 const {
   initDb, dbs, getDbStatus, setDbSwitchHandler, recheckDbs,
   getLastCheck, getHistory, getHistoryAggregated, getUptimePercent,
@@ -412,9 +412,22 @@ app.get('/api/monitors/:id/tickets', async (req, res) => {
   if (!monitor || monitor.type !== 'tickets') return res.status(404).json({ error: 'Монитор билетов не найден' });
   const hours = Math.min(Math.max(parseInt(req.query.hours || '24', 10) || 24, 1), 24 * 90);
   try {
-    res.json({ threshold: thresholdOf(monitor), samples: await getTicketSamples(monitor.id, Date.now() - hours * 60 * 60 * 1000) });
+    const [samples, state] = await Promise.all([getTicketSamples(monitor.id, Date.now() - hours * 60 * 60 * 1000), getTicketState(monitor.id)]);
+    res.json({ threshold: thresholdOf(monitor), samples, categories: categoriesView(state) });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// Остаток по видам билетов: человек вставляет ссылку, полученную на странице билетов
+app.post('/api/monitors/:id/tickets/categories', async (req, res) => {
+  const monitor = monitors.find((m) => m.id === req.params.id);
+  if (!monitor || monitor.type !== 'tickets') return res.status(404).json({ error: 'Монитор билетов не найден' });
+  try {
+    await updateCategories(monitor, req.body && req.body.text);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 
@@ -569,6 +582,8 @@ function validateMonitorConfig(body) {
     if (!Number.isInteger(body.intervalSec) || body.intervalSec < MIN_INTERVAL_SEC) return `Для билетов интервал проверки должен быть не меньше ${MIN_INTERVAL_SEC} секунд`;
     const t = body.tickets && body.tickets.threshold;
     if (t !== undefined && (!Number.isInteger(t) || t < 0 || t > 1000000)) return 'Порог билетов должен быть целым числом от 0';
+    const c = body.tickets && body.tickets.changeStep;
+    if (c !== undefined && (!Number.isInteger(c) || c < 0 || c > 1000000)) return 'Шаг изменения остатка должен быть целым числом от 0';
   }
   if (body.type === 'http' && !body.url) return 'url обязателен для type: "http"';
   if (body.type === 'telegram_bot' && !body.botToken) return 'botToken обязателен для type: "telegram_bot"';
