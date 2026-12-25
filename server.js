@@ -11,7 +11,7 @@ const { checkMultiLocation } = require('./multiLocationCheck');
 const { checkTrend } = require('./trendDetection');
 const { maybeSendInactivityReport, touchActivity } = require('./inactivityReport');
 const { runCrawl, getCrawlProgress } = require('./crawler');
-const { updateCategories, categoriesView, parseTicketUrl, thresholdOf, MIN_INTERVAL_SEC } = require('./tickets');
+const { updateCategories, categoriesView, salesView, parseTicketUrl, thresholdOf, MIN_INTERVAL_SEC } = require('./tickets');
 const {
   initDb, dbs, getDbStatus, setDbSwitchHandler, recheckDbs,
   getLastCheck, getHistory, getHistoryAggregated, getUptimePercent,
@@ -413,7 +413,7 @@ app.get('/api/monitors/:id/tickets', async (req, res) => {
   const hours = Math.min(Math.max(parseInt(req.query.hours || '24', 10) || 24, 1), 24 * 90);
   try {
     const [samples, state] = await Promise.all([getTicketSamples(monitor.id, Date.now() - hours * 60 * 60 * 1000), getTicketState(monitor.id)]);
-    res.json({ threshold: thresholdOf(monitor), samples, categories: categoriesView(state) });
+    res.json({ threshold: thresholdOf(monitor), samples, categories: categoriesView(state), sales: salesView(monitor, state) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -583,6 +583,8 @@ function validateMonitorConfig(body) {
     const t = body.tickets && body.tickets.threshold;
     if (t !== undefined && (!Number.isInteger(t) || t < 0 || t > 1000000)) return 'Порог билетов должен быть целым числом от 0';
     const c = body.tickets && body.tickets.changeStep;
+    const b = body.tickets && body.tickets.soldBefore;
+    if (b !== undefined && (!Number.isInteger(b) || b < 0 || b > 10000000)) return 'Число ранее проданных билетов должно быть целым числом от 0';
     if (c !== undefined && (!Number.isInteger(c) || c < 0 || c > 1000000)) return 'Шаг изменения остатка должен быть целым числом от 0';
   }
   if (body.type === 'http' && !body.url) return 'url обязателен для type: "http"';

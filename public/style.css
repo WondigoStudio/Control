@@ -1133,3 +1133,4 @@ html, body {
 .tickets-update input { width: 100%; padding: 9px 10px; margin-bottom: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--panel-border); border-radius: 6px; font-size: 13px; }
 .tickets-table > .tickets-update > div { display: block; border: 0; min-height: 20px; color: var(--unknown); }
 .tickets-refresh-msg { min-height: 20px; margin: 6px 0 10px; line-height: 1.5; }
+.tickets-sold { margin-bottom: 12px; }

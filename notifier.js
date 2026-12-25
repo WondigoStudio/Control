@@ -20,6 +20,11 @@ function formatNotifyTime(ts) {
   return new Date(ts ?? Date.now()).toLocaleString('ru-RU', { timeZone: NOTIFY_TZ });
 }
 
+// День в часовом поясе уведомлений: 2026-12-25
+function notifyDay(ts) {
+  return new Date(ts).toLocaleDateString('sv-SE', { timeZone: NOTIFY_TZ });
+}
+
 function formatNotifyTimeShort(ts) {
   return new Date(ts ?? Date.now()).toLocaleTimeString('ru-RU', {
     timeZone: NOTIFY_TZ,
@@ -152,4 +157,4 @@ async function notifyTickets(subject, text) {
   await notify(subject, text);
 }
 
-module.exports = { notifyTickets, notify, formatNotifyTime, formatNotifyTimeShort };
+module.exports = { notifyDay, notifyTickets, notify, formatNotifyTime, formatNotifyTimeShort };

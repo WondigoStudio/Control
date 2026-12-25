@@ -7,8 +7,8 @@
 // Остаток по видам билетов Яндекс отдаёт только с антибот-проверкой, сами мы его не запрашиваем.
 // Человек один раз вставляет в панель ссылку из ответа hallplan, дальше числа обновляются, когда он открывает карточку.
 const { timingFetch } = require('./timingFetch');
-const { getTicketState, setTicketState, setTicketCategories, addTicketSample, getLastTicketSample } = require('./db');
-const { notifyTickets, formatNotifyTime } = require('./notifier');
+const { getTicketState, setTicketState, setTicketCategories, addTicketSample, getLastTicketSample, getTicketSamples } = require('./db');
+const { notifyTickets, formatNotifyTime, notifyDay } = require('./notifier');
 
 const DEFAULT_THRESHOLD = 100;
 const MIN_INTERVAL_SEC = 300; // чаще опрашивать чужой сервис незачем
@@ -212,6 +212,64 @@ function decideCategories(known, cur) {
   return { events, known: next };
 }
 
+// --- Счётчик продаж ---
+// Яндекс отдаёт только остаток, поэтому продажи считаем по его изменениям и храним итог в базе:
+// он не зависит от перезапусков и от удаления старой истории.
+//  - остаток уменьшился: продано;
+//  - вырос немного: вернулась бронь или билет, вычитаем;
+//  - вырос больше чем на BIG_JUMP: организатор добавил билеты, на продажи не влияет;
+//  - любое изменение больше BIG_JUMP учитываем, только если его подтвердила следующая проверка: разовый сбой не испортит счёт;
+//  - при закрытой продаже не считаем: остаток там может обнуляться.
+const BIG_JUMP = 30;
+const KEEP_DAYS = 400;
+
+function countSales(sales, cur, now) {
+  if (cur.saleStatus !== 'available') return sales;
+  if (!sales) return { since: now, last: cur.remaining, sold: 0, added: 0, pending: null, days: {} };
+  const next = { ...sales, pending: null, days: { ...sales.days } };
+  const diff = sales.last - cur.remaining; // больше нуля - билетов стало меньше
+  if (Math.abs(diff) > BIG_JUMP && Math.sign(diff) !== sales.pending) { next.pending = Math.sign(diff); return next; }
+  next.last = cur.remaining;
+  if (diff < -BIG_JUMP) next.added += -diff;
+  else if (diff !== 0) {
+    const day = notifyDay(now);
+    next.sold += diff;
+    next.days[day] = (next.days[day] || 0) + diff;
+    for (const d of Object.keys(next.days).sort().slice(0, -KEEP_DAYS)) delete next.days[d];
+  }
+  return next;
+}
+
+// Продолжает сохранённый счёт. Первый раз восстанавливает его из накопленной истории остатка.
+async function nextSales(monitor, prev, cur, now) {
+  const target = parseTicketUrl(monitor.url);
+  const key = target ? target.sessionKey : null;
+  let sales = parseJson(prev && prev.sales_json);
+  if (sales && sales.key !== key) sales = null; // в мониторе указали другое событие
+  else if (!sales) {
+    for (const s of await getTicketSamples(monitor.id, 0)) sales = countSales(sales, { remaining: s.remaining, saleStatus: s.sale_status }, s.ts);
+  }
+  const next = countSales(sales, cur, now);
+  return next && { ...next, key };
+}
+
+function soldBeforeOf(monitor) {
+  const n = monitor.tickets && monitor.tickets.soldBefore;
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+// Что показать: total - вместе с проданными до начала учёта, если их число указано в настройках
+function salesView(monitor, state, now = Date.now()) {
+  const s = parseJson(state && state.sales_json);
+  if (!s) return null;
+  const before = soldBeforeOf(monitor);
+  return {
+    total: Math.max(0, before + s.sold), before, counted: s.sold, since: s.since, added: s.added, pending: !!s.pending,
+    today: s.days[notifyDay(now)] || 0,
+    days: Object.entries(s.days).sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([day, sold]) => ({ day, sold })),
+  };
+}
+
 const num = (n) => n.toLocaleString('ru-RU');
 const CURRENCY = { kzt: '₸', rub: '₽', byn: 'Br' };
 const money = (p) => `${num(p.value / 100)} ${CURRENCY[p.currency] || p.currency.toUpperCase()}`.trim();
@@ -223,7 +281,7 @@ function dateText(iso) {
 }
 
 // Все события одной проверки собираются в одно сообщение. Заголовок - по самому важному.
-function buildMessage(monitor, cur, events, { baseline, threshold, categories }) {
+function buildMessage(monitor, cur, events, { baseline, threshold, categories, sales }) {
   const nameOf = (p) => {
     const names = ((categories && categories.items) || []).filter((c) => c.value === p.value).map((c) => c.name);
     return names.length ? `${names.join(', ')}, ${money(p)}` : money(p);
@@ -245,6 +303,7 @@ function buildMessage(monitor, cur, events, { baseline, threshold, categories })
   const parts = sorted.map((e) => TITLES[e.kind](e));
   const lines = parts.map((p) => p[2]).filter(Boolean);
   lines.push(`Осталось: ${num(cur.remaining)}${diff ? ` (было ${num(baseline)}, ${signed(diff)})` : ''}`);
+  if (sales) lines.push(`Продано${sales.before ? '' : ' с начала учёта'}: ${num(sales.total)}, сегодня ${num(sales.today)}${sales.pending ? ' (без последнего крупного изменения, его проверит следующий запрос)' : ''}`);
   lines.push(`Время: ${formatNotifyTime()}`);
   return [`${parts[0][0]} ${monitor.name}: ${parts[0][1]}`, lines.join('\n')];
 }
@@ -255,11 +314,12 @@ async function processTickets(monitor, cur, { muted = false, now = Date.now() } 
   const threshold = thresholdOf(monitor);
   const step = changeStepOf(monitor);
   const prev = await getTicketState(monitor.id);
+  const sales = await nextSales(monitor, prev, cur, now); // до записи новой точки: историю читает без неё
   const last = await getLastTicketSample(monitor.id);
   if (!last || last.remaining !== cur.remaining || last.sale_status !== cur.saleStatus || now - last.ts >= SAMPLE_EVERY_MS) {
     await addTicketSample(monitor.id, now, cur.remaining, cur.saleStatus);
   }
-  const state = { ts: now, remaining: cur.remaining, saleStatus: cur.saleStatus, pricesJson: JSON.stringify(cur.prices || []) };
+  const state = { ts: now, remaining: cur.remaining, saleStatus: cur.saleStatus, pricesJson: JSON.stringify(cur.prices || []), salesJson: sales ? JSON.stringify(sales) : null };
 
   if (muted) {
     await setTicketState(monitor.id, {
@@ -287,7 +347,7 @@ async function processTickets(monitor, cur, { muted = false, now = Date.now() } 
     notifiedRemaining: events.length || baseline === null ? cur.remaining : baseline,
     knownJson: JSON.stringify(c.known),
   });
-  if (events.length) await notifyTickets(...buildMessage(monitor, cur, events, { baseline, threshold, categories: parseJson(prev && prev.categories_json) }));
+  if (events.length) await notifyTickets(...buildMessage(monitor, cur, events, { baseline, threshold, categories: parseJson(prev && prev.categories_json), sales: salesView(monitor, { sales_json: state.salesJson }, now) }));
   return events.map((e) => e.kind);
 }
 
@@ -307,4 +367,4 @@ function categoriesView(state) {
   };
 }
 
-module.exports = { updateCategories, categoriesView, parseHallplanUrl, parseHallplan, parseEventSessions, decideCategories, buildMessage, checkTickets, processTickets, parseTicketUrl, parseTicketResponse, decideAlerts, thresholdOf, DEFAULT_THRESHOLD, MIN_INTERVAL_SEC };
+module.exports = { countSales, salesView, updateCategories, categoriesView, parseHallplanUrl, parseHallplan, parseEventSessions, decideCategories, buildMessage, checkTickets, processTickets, parseTicketUrl, parseTicketResponse, decideAlerts, thresholdOf, DEFAULT_THRESHOLD, MIN_INTERVAL_SEC };
