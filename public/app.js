@@ -577,6 +577,7 @@ async function openDetail(m) {
       await loadDetail(fresh);
     }
   }, 15000);
+  await refreshCategoriesOnView(m);
 }
 
 async function loadDetail(m) {
@@ -815,28 +816,44 @@ function renderTicketCategories(cats, total) {
   let note = 'Остаток по категориям ещё не загружен, показаны только цены.';
   if (cats.updatedAt) {
     const sum = cats.items.reduce((a, c) => a + (c.remaining || 0), 0);
-    note = `Числа на ${fmtTime(cats.updatedAt)}, обновляются кнопкой.`;
+    note = `Числа на ${fmtTime(cats.updatedAt)}, обновляются при открытии карточки.`;
     if (cats.previousAt) note += ` Изменения показаны с ${fmtTime(cats.previousAt)}.`;
     if (total !== null && total !== sum) note += ` Тогда всего было ${sum.toLocaleString('ru-RU')}, сейчас ${total.toLocaleString('ru-RU')}.`;
   }
   box.replaceChildren(...rows, div('tickets-note', note));
 }
 
+// Остаток по категориям обновляется, когда человек открыл карточку или вернулся на вкладку с ней.
+// По таймеру и на сервере его не запрашиваем: Яндекс отдаёт эти данные только после проверки на бота.
+const CATEGORIES_MIN_GAP_MS = 60 * 1000;
+const categoriesAskedAt = new Map(); // id монитора -> когда запрашивали
+
+async function refreshCategoriesOnView(m) {
+  const btn = document.getElementById('ticketsCatsRefresh');
+  if (m.type !== 'tickets' || detail.hidden || document.visibilityState !== 'visible') return;
+  if (!currentMonitor || currentMonitor.id !== m.id) return;
+  if (btn.hidden || btn.disabled) return; // ссылка ещё не сохранена или запрос уже идёт
+  if (Date.now() - (categoriesAskedAt.get(m.id) || 0) < CATEGORIES_MIN_GAP_MS) return;
+  await updateTicketCategories(btn, document.getElementById('ticketsCatsRefreshMsg'), '');
+}
+
 // text пустой - Control возьмёт ссылку, сохранённую в прошлый раз
 async function updateTicketCategories(btn, msg, text) {
   if (!currentMonitor) return false;
   const m = currentMonitor;
+  const say = (t) => { if (currentMonitor && currentMonitor.id === m.id) msg.textContent = t; }; // пока грузили, могли открыть другую карточку
+  categoriesAskedAt.set(m.id, Date.now());
   btn.disabled = true;
-  msg.textContent = 'Загружаю…';
+  say('Загружаю…');
   try {
     const res = await fetch(`/api/monitors/${m.id}/tickets/categories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `ошибка ${res.status}`);
-    msg.textContent = data.changed ? 'Готово, числа обновлены.'
-      : `Числа прежние, данные Яндекса на ${fmtTime(data.updatedAt)}. Если это давно, откройте страницу билетов и нажмите ещё раз.`;
+    say(data.changed ? 'Готово, числа обновлены.'
+      : `Числа прежние, данные Яндекса на ${fmtTime(data.updatedAt)}. Если это давно, откройте страницу билетов и нажмите ещё раз.`);
     await renderTickets(m);
     return true;
-  } catch (e) { msg.textContent = e.message; return false; } finally { btn.disabled = false; }
+  } catch (e) { say(e.message); return false; } finally { btn.disabled = false; }
 }
 
 document.getElementById('ticketsCatsRefresh').addEventListener('click', (e) => updateTicketCategories(e.target, document.getElementById('ticketsCatsRefreshMsg'), ''));
@@ -2059,7 +2076,8 @@ document.addEventListener('visibilitychange', () => {
     syncServerTime().then(tickClock);
     loadMonitors();
     if (currentMonitor && !detail.hidden) {
-      loadDetail(currentMonitor);
+      const m = currentMonitor;
+      loadDetail(m).then(() => refreshCategoriesOnView(m)).catch(() => {});
     }
   }
 });

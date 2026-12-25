@@ -5,7 +5,7 @@
 // Там же есть список цен, а в /events/{id}/venues/sessions - все дни события: по ним узнаём о новых категориях.
 //
 // Остаток по видам билетов Яндекс отдаёт только с антибот-проверкой, сами мы его не запрашиваем.
-// Его можно обновить вручную: человек открывает страницу билетов и вставляет в панель ссылку из ответа hallplan.
+// Человек один раз вставляет в панель ссылку из ответа hallplan, дальше числа обновляются, когда он открывает карточку.
 const { timingFetch } = require('./timingFetch');
 const { getTicketState, setTicketState, setTicketCategories, addTicketSample, getLastTicketSample } = require('./db');
 const { notifyTickets, formatNotifyTime } = require('./notifier');
@@ -108,7 +108,7 @@ function parseHallplan(body) {
 }
 
 // Адрес файла у сеанса постоянный, меняется содержимое. Поэтому ссылку достаточно вставить один раз:
-// с пустым text берём сохранённую. Вызывается только по кнопке в панели.
+// с пустым text берём сохранённую. Вызывается только из панели: по кнопке или когда человек открыл карточку.
 async function updateCategories(monitor, text) {
   const state = await getTicketState(monitor.id);
   const old = parseJson(state && state.categories_json);
