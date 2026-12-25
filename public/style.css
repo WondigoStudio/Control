@@ -1079,3 +1079,27 @@ html, body {
   text-decoration: none;
 }
 .sc-details-link:hover { text-decoration: underline; }
+
+/* --- Остаток билетов --- */
+.tickets-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.tickets-now { font-size: 34px; font-weight: 600; line-height: 1.1; }
+.tickets-note { font-size: 13px; color: var(--text-dim); }
+.tickets-chart { position: relative; margin: 12px 0; }
+.tickets-chart svg { display: block; touch-action: pan-y; }
+.tk-grid { stroke: var(--panel-border); stroke-width: 1; }
+.tk-text { fill: var(--unknown); font-size: 11px; font-family: var(--sans); }
+.tk-value { fill: var(--text); font-size: 12px; font-weight: 600; font-family: var(--sans); }
+.tk-line { fill: none; stroke: #3987e5; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.tk-dot { fill: #3987e5; stroke: var(--panel); stroke-width: 2; }
+.tk-threshold { stroke: var(--unknown); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.tk-cross { stroke: var(--unknown); stroke-width: 1; }
+.tk-tip {
+  position: absolute; top: -6px; pointer-events: none; white-space: nowrap;
+  background: var(--bg); border: 1px solid var(--panel-border); border-radius: 6px;
+  padding: 4px 8px; font-size: 12px; color: var(--unknown);
+}
+.tk-tip strong { color: var(--text); }
+.tickets-table { margin-bottom: 18px; }
+.tickets-table summary { cursor: pointer; font-size: 13px; color: var(--text-dim); }
+.tickets-table > div { max-height: 180px; overflow-y: auto; margin: 8px 0 16px; }
+.tickets-table > div > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 12px; border-bottom: 1px solid var(--panel-border); }

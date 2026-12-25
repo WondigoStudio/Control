@@ -51,12 +51,21 @@
           <select id="f_type">
             <option value="http">Сайт (HTTP)</option>
             <option value="telegram_bot">Telegram-бот</option>
+            <option value="tickets">Билеты (Яндекс Билеты)</option>
           </select>
         </div>
 
         <div class="form-row" id="row_url">
-          <label>URL</label>
+          <label id="f_urlLabel">URL</label>
           <input type="text" id="f_url" placeholder="https://example.com">
+        </div>
+
+        <div class="form-row" id="row_ticketThreshold" hidden>
+          <label for="f_ticketThreshold">Сообщить, когда билетов станет меньше</label>
+          <input type="number" id="f_ticketThreshold" value="100" min="0">
+          <div style="font-size:11px;color:var(--text-dim);margin-top:6px;line-height:1.5;">
+            Ещё придёт сообщение, если билеты закончатся, продажа закроется или откроется снова. Считается общий остаток, без деления на виды билетов.
+          </div>
         </div>
 
         <div class="form-row" id="row_botToken" hidden>
@@ -158,7 +167,7 @@
           </datalist>
         </div>
 
-        <div class="form-row">
+        <div class="form-row" id="row_hosting">
           <label>Хостинг</label>
           <select id="f_hosting">
             <option value="other">Другой / не указан</option>
@@ -169,7 +178,7 @@
           </select>
         </div>
 
-        <div class="form-row">
+        <div class="form-row" id="row_recovery">
           <label>Автовосстановление</label>
           <select id="f_recoveryProvider">
             <option value="none">Нет (только диагностика)</option>
@@ -196,7 +205,7 @@
           </div>
         </div>
 
-        <div class="form-row">
+        <div class="form-row" id="row_failover">
           <label>Резервный адрес (Failover, опционально)</label>
           <input type="text" id="f_backupUrl" placeholder="https://резервный-адрес.example.com">
         </div>
@@ -247,6 +256,19 @@
         <button data-hours="24" class="active">24ч</button>
         <button data-hours="168">7д</button>
         <button data-hours="720">30д</button>
+      </div>
+
+      <div id="ticketsSection" hidden>
+        <h3 class="section-label">Остаток билетов</h3>
+        <div class="tickets-head">
+          <div class="tickets-now" id="ticketsNow">—</div>
+          <div class="tickets-note" id="ticketsNote"></div>
+        </div>
+        <div class="tickets-chart" id="ticketsChart"></div>
+        <details class="tickets-table">
+          <summary>Таблица изменений</summary>
+          <div id="ticketsTable"></div>
+        </details>
       </div>
 
       <div class="detail__stats" id="detailStats"></div>

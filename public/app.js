@@ -25,13 +25,23 @@ document.getElementById('addMonitorBtn').addEventListener('click', () => openMon
 document.getElementById('monitorFormClose').addEventListener('click', closeMonitorForm);
 monitorFormModal.addEventListener('click', (e) => { if (e.target === monitorFormModal) closeMonitorForm(); });
 
-document.getElementById('f_type').addEventListener('change', updateFormFieldsVisibility);
+document.getElementById('f_type').addEventListener('change', () => {
+  // билеты опрашиваем реже: чаще раза в 5 минут сервер не примет
+  const interval = document.getElementById('f_intervalSec');
+  if (document.getElementById('f_type').value === 'tickets' && Number(interval.value) < 300) interval.value = 600;
+  updateFormFieldsVisibility();
+});
 document.getElementById('f_recoveryProvider').addEventListener('change', updateFormFieldsVisibility);
 document.getElementById('f_crawlEnabled').addEventListener('change', updateFormFieldsVisibility);
 
 function updateFormFieldsVisibility() {
   const type = document.getElementById('f_type').value;
-  document.getElementById('row_url').hidden = type !== 'http';
+  const isTickets = type === 'tickets';
+  document.getElementById('row_url').hidden = type !== 'http' && !isTickets;
+  document.getElementById('f_urlLabel').textContent = isTickets ? 'Ссылка на виджет Яндекс Билетов' : 'URL';
+  document.getElementById('f_url').placeholder = isTickets ? 'https://widget.afisha.yandex.kz/w/sessions/...?clientKey=...' : 'https://example.com';
+  document.getElementById('row_ticketThreshold').hidden = !isTickets;
+  for (const id of ['row_hosting', 'row_recovery', 'row_failover']) document.getElementById(id).hidden = isTickets;
   document.getElementById('row_botToken').hidden = type !== 'telegram_bot';
   document.getElementById('row_expectedStatus').hidden = type !== 'http';
   document.getElementById('row_expectedContent').hidden = type !== 'http';
@@ -39,7 +49,7 @@ function updateFormFieldsVisibility() {
   document.getElementById('row_crawlEnabled').hidden = type !== 'http';
 
   const provider = document.getElementById('f_recoveryProvider').value;
-  document.getElementById('recoveryFields').hidden = provider === 'none';
+  document.getElementById('recoveryFields').hidden = isTickets || provider === 'none';
 
   const crawlEnabled = document.getElementById('f_crawlEnabled').checked;
   document.getElementById('crawlFields').hidden = type !== 'http' || !crawlEnabled;
@@ -56,6 +66,7 @@ async function openMonitorForm(monitor) {
   document.getElementById('f_name').value = monitor ? monitor.name : '';
   document.getElementById('f_type').value = monitor ? monitor.type : 'http';
   document.getElementById('f_url').value = monitor && monitor.url ? monitor.url : '';
+  document.getElementById('f_ticketThreshold').value = monitor && monitor.tickets && Number.isInteger(monitor.tickets.threshold) ? monitor.tickets.threshold : 100;
   document.getElementById('f_botToken').value = monitor && monitor.botToken ? monitor.botToken : '';
   document.getElementById('f_intervalSec').value = monitor && monitor.intervalSec ? monitor.intervalSec : 60;
   document.getElementById('f_timeoutMs').value = monitor && monitor.timeoutMs ? monitor.timeoutMs : 8000;
@@ -133,12 +144,16 @@ function buildMonitorPayload() {
       ignoreSelectors: document.getElementById('f_crawlIgnoreSelectors').value.trim(),
       trackImages: document.getElementById('f_crawlTrackImages').checked,
     };
+  } else if (type === 'tickets') {
+    payload.url = document.getElementById('f_url').value.trim();
+    const threshold = parseInt(document.getElementById('f_ticketThreshold').value, 10);
+    payload.tickets = { threshold: Number.isNaN(threshold) ? 100 : threshold };
   } else {
     payload.botToken = document.getElementById('f_botToken').value.trim();
   }
 
   const recoveryProvider = document.getElementById('f_recoveryProvider').value;
-  if (recoveryProvider !== 'none') {
+  if (recoveryProvider !== 'none' && type !== 'tickets') {
     payload.recovery = {
       provider: recoveryProvider,
       enabled: true,
@@ -153,7 +168,7 @@ function buildMonitorPayload() {
   }
 
   const backupUrl = document.getElementById('f_backupUrl').value.trim();
-  if (backupUrl) {
+  if (backupUrl && type !== 'tickets') {
     payload.failover = { backupUrl };
   }
 
@@ -508,6 +523,7 @@ function renderGrid(data) {
       ${m.flapping ? '<div class="ssl-mini flapping-badge" title="Монитор нестабилен: несколько падений подряд за короткое время. Обычные уведомления о каждом падении/восстановлении временно приглушены — придёт одно сводное письмо, когда всё уляжется.">📶 нестабилен (flapping) · уведомления приглушены</div>' : ''}
       ${m.hasAutoRestart ? '<div class="ssl-mini" style="color:var(--up);">🔁 автоперезапуск настроен</div>' : ''}
       ${m.maintenance && m.maintenance.enabled ? '<div class="ssl-mini" style="color:var(--accent);">🔧 на обслуживании</div>' : ''}
+      ${m.tickets && m.tickets.remaining !== null ? `<div class="ssl-mini" style="color:var(${m.tickets.remaining < m.tickets.threshold || m.tickets.saleStatus !== 'available' ? '--accent' : '--text'});">🎟 осталось билетов: ${m.tickets.remaining.toLocaleString('ru-RU')}${m.tickets.saleStatus !== 'available' ? ' · продажа закрыта' : ''}</div>` : ''}
       <div class="card__stats">
         <div>
           <div class="stat__value">${fmtMs(m.lastResponseMs)}</div>
@@ -600,6 +616,153 @@ async function loadDetail(m) {
   renderLocations(cachedLocations);
 
   await renderSpiderSection(m);
+  await renderTickets(m);
+}
+
+// --- Остаток билетов ---
+
+async function renderTickets(m) {
+  const section = document.getElementById('ticketsSection');
+  const isTickets = m.type === 'tickets';
+  section.hidden = !isTickets;
+  document.getElementById('locationsSection').hidden = isTickets;
+  if (!isTickets) return;
+
+  const hours = currentHours;
+  const data = await fetch(`/api/monitors/${m.id}/tickets?hours=${hours}`).then((r) => r.json()).catch(() => null);
+  if (!currentMonitor || currentMonitor.id !== m.id || currentHours !== hours) return; // пока грузили, открыли другое
+  const samples = (data && data.samples) || [];
+  const now = document.getElementById('ticketsNow');
+  const note = document.getElementById('ticketsNote');
+  const chart = document.getElementById('ticketsChart');
+  const table = document.getElementById('ticketsTable');
+  chart.replaceChildren();
+  table.replaceChildren();
+  if (!samples.length) {
+    now.textContent = '—';
+    note.textContent = data && data.error ? data.error : 'Данных пока нет: появятся после первой удачной проверки.';
+    return;
+  }
+
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const diff = last.remaining - first.remaining;
+  const period = { 24: 'за 24 часа', 168: 'за 7 дней', 720: 'за 30 дней' }[hours] || 'за период';
+  now.textContent = last.remaining.toLocaleString('ru-RU');
+  note.textContent = [
+    diff === 0 ? `без изменений ${period}` : `${diff > 0 ? '+' : '−'}${Math.abs(diff).toLocaleString('ru-RU')} ${period}`,
+    last.sale_status === 'available' ? 'продажа открыта' : `продажа закрыта (${last.sale_status})`,
+    `порог ${data.threshold}`,
+  ].join(' · ');
+
+  drawTicketsChart(chart, samples, data.threshold, hours);
+
+  // в таблице только изменения, без ежечасных повторов
+  const changes = samples.filter((s, i) => i === 0 || s.remaining !== samples[i - 1].remaining || s.sale_status !== samples[i - 1].sale_status);
+  for (const s of changes.slice(-200).reverse()) {
+    const row = document.createElement('div');
+    const time = document.createElement('span');
+    const value = document.createElement('span');
+    time.textContent = fmtTime(s.ts);
+    value.textContent = s.remaining.toLocaleString('ru-RU') + (s.sale_status === 'available' ? '' : ` · ${s.sale_status}`);
+    row.append(time, value);
+    table.append(row);
+  }
+}
+
+function drawTicketsChart(box, samples, threshold, hours) {
+  const W = Math.max(box.clientWidth || 600, 280);
+  const H = 180;
+  const pad = { l: 48, r: 48, t: 14, b: 24 };
+  const t1 = Date.now();
+  const t0 = t1 - hours * 60 * 60 * 1000;
+  const values = samples.map((s) => s.remaining);
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  // порог показываем, только если он рядом с данными: иначе он сплющит линию
+  const spread = Math.max(hi - lo, 10);
+  const showThreshold = threshold >= lo - spread && threshold <= hi + spread;
+  if (showThreshold) { lo = Math.min(lo, threshold); hi = Math.max(hi, threshold); }
+  const raw = Math.max(hi - lo, 4) / 3;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(1, [1, 2, 5, 10].map((k) => k * mag).find((v) => v >= raw));
+  lo = Math.max(0, Math.floor(lo / step) * step);
+  hi = Math.max(Math.ceil(hi / step) * step, lo + step);
+  const x = (t) => pad.l + ((Math.min(Math.max(t, t0), t1) - t0) / (t1 - t0)) * (W - pad.l - pad.r);
+  const y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (name, attrs, text) => {
+    const n = document.createElementNS(NS, name);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', tabindex: '0',
+    'aria-label': `Остаток билетов: сейчас ${values[values.length - 1]}. Стрелками влево и вправо можно пройти по точкам.` });
+
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    svg.append(el('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'tk-grid' }));
+    svg.append(el('text', { x: pad.l - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'tk-text' }, v.toLocaleString('ru-RU')));
+  }
+  const fmtX = (t) => new Date(t).toLocaleString('ru-RU', hours <= 24 ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' });
+  [t0, (t0 + t1) / 2, t1].forEach((t, i) => {
+    svg.append(el('text', { x: x(t), y: H - 6, 'text-anchor': ['start', 'middle', 'end'][i], class: 'tk-text' }, i === 2 ? 'сейчас' : fmtX(t)));
+  });
+  if (showThreshold) {
+    svg.append(el('line', { x1: pad.l, x2: W - pad.r, y1: y(threshold), y2: y(threshold), class: 'tk-threshold' }));
+    svg.append(el('text', { x: pad.l + 4, y: y(threshold) - 5, class: 'tk-text' }, `порог ${threshold}`));
+  }
+
+  // ступеньки: между проверками остаток считаем прежним, а не плавно меняющимся
+  let d = `M${x(samples[0].ts)},${y(samples[0].remaining)}`;
+  for (let i = 1; i < samples.length; i++) d += `H${x(samples[i].ts)}V${y(samples[i].remaining)}`;
+  d += `H${x(t1)}`;
+  svg.append(el('path', { d, class: 'tk-line' }));
+  const lastV = values[values.length - 1];
+  svg.append(el('circle', { cx: x(t1), cy: y(lastV), r: 4, class: 'tk-dot' }));
+  svg.append(el('text', { x: x(t1) + 9, y: y(lastV) + 4, class: 'tk-value' }, lastV.toLocaleString('ru-RU')));
+
+  const cross = el('line', { y1: pad.t, y2: H - pad.b, class: 'tk-cross', visibility: 'hidden' });
+  const dot = el('circle', { r: 4, class: 'tk-dot', visibility: 'hidden' });
+  svg.append(cross, dot);
+  const tip = document.createElement('div');
+  tip.className = 'tk-tip';
+  tip.hidden = true;
+  const tipValue = document.createElement('strong');
+  const tipTime = document.createElement('span');
+  tip.append(tipValue, tipTime);
+  box.append(svg, tip);
+
+  let idx = samples.length - 1;
+  const show = (i) => {
+    idx = i;
+    const s = samples[i];
+    const px = x(s.ts);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px);
+    dot.setAttribute('cx', px); dot.setAttribute('cy', y(s.remaining));
+    cross.setAttribute('visibility', 'visible'); dot.setAttribute('visibility', 'visible');
+    tipValue.textContent = s.remaining.toLocaleString('ru-RU');
+    tipTime.textContent = ` ${fmtTime(s.ts)}`;
+    tip.hidden = false;
+    tip.style.left = `${Math.min(Math.max(px - tip.offsetWidth / 2, 0), W - tip.offsetWidth)}px`;
+  };
+  const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+  svg.addEventListener('pointermove', (e) => {
+    const r = svg.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * W;
+    let best = 0;
+    samples.forEach((s, i) => { if (Math.abs(x(s.ts) - px) < Math.abs(x(samples[best].ts) - px)) best = i; });
+    show(best);
+  });
+  svg.addEventListener('pointerleave', hide);
+  svg.addEventListener('focus', () => show(idx));
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    show(Math.min(Math.max(idx + (e.key === 'ArrowLeft' ? -1 : 1), 0), samples.length - 1));
+  });
 }
 
 // --- Паутина: слежка за изменениями на сайте ---

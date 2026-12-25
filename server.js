@@ -11,6 +11,7 @@ const { checkMultiLocation } = require('./multiLocationCheck');
 const { checkTrend } = require('./trendDetection');
 const { maybeSendInactivityReport, touchActivity } = require('./inactivityReport');
 const { runCrawl, getCrawlProgress } = require('./crawler');
+const { parseTicketUrl, thresholdOf, MIN_INTERVAL_SEC } = require('./tickets');
 const {
   initDb, getDbStatus, setDbSwitchHandler, recheckDbs,
   getLastCheck, getHistory, getHistoryAggregated, getUptimePercent,
@@ -19,7 +20,7 @@ const {
   getAllMonitorConfigs, upsertMonitorConfig, deleteMonitorConfig, countMonitorConfigs,
   getState, closeIncidentManually,
   getCrawlPages, getCrawlChanges, getCrawlState, clearCrawlData, getCrawlChangeById,
-  getDomainStatus,
+  getDomainStatus, getTicketState, getTicketSamples, clearTicketData,
   getEpoch, exportChecks, getMaxCheckId, exportIncidents, exportCrawlChanges, pruneOldData,
 } = require('./db');
 
@@ -176,19 +177,23 @@ app.get('/api/monitors', async (req, res) => {
   let data = await Promise.all(
     monitors.filter((m) => m.type !== 'reminder').map(async (m) => {
       try {
-        const [last, ssl, domain, uptime24h, uptime7d, state] = await Promise.all([
+        const [last, ssl, domain, uptime24h, uptime7d, state, tickets] = await Promise.all([
           getLastCheck(m.id),
           getSSLStatus(m.id),
           getDomainStatus(m.id),
           getUptimePercent(m.id, now - day),
           getUptimePercent(m.id, now - week),
           getState(m.id),
+          m.type === 'tickets' ? getTicketState(m.id) : null,
         ]);
         return {
           id: m.id,
           name: m.name,
           type: m.type,
-          target: m.url || m.name,
+          target: m.type === 'tickets' ? 'Яндекс Билеты' : m.url || m.name,
+          tickets: m.type === 'tickets'
+            ? { remaining: tickets ? tickets.last_remaining : null, saleStatus: tickets ? tickets.last_sale_status : null, updatedAt: tickets ? tickets.updated_ts : null, threshold: thresholdOf(m) }
+            : undefined,
           status: last ? (last.ok ? 'up' : 'down') : 'unknown',
           lastResponseMs: last ? last.response_ms : null,
           lastCheckedAt: last ? last.ts : null,
@@ -216,7 +221,7 @@ app.get('/api/monitors', async (req, res) => {
           id: m.id,
           name: m.name,
           type: m.type,
-          target: m.url || m.name,
+          target: m.type === 'tickets' ? 'Яндекс Билеты' : m.url || m.name,
           status: 'unknown',
           lastResponseMs: null,
           lastCheckedAt: null,
@@ -384,6 +389,18 @@ app.delete('/api/monitors/:id/crawl', async (req, res) => {
   res.json({ ok: true });
 });
 
+// Остаток билетов: точки для графика за период
+app.get('/api/monitors/:id/tickets', async (req, res) => {
+  const monitor = monitors.find((m) => m.id === req.params.id);
+  if (!monitor || monitor.type !== 'tickets') return res.status(404).json({ error: 'Монитор билетов не найден' });
+  const hours = Math.min(Math.max(parseInt(req.query.hours || '24', 10) || 24, 1), 24 * 90);
+  try {
+    res.json({ threshold: thresholdOf(monitor), samples: await getTicketSamples(monitor.id, Date.now() - hours * 60 * 60 * 1000) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/monitors/:id/history', async (req, res) => {
   const hours = parseInt(req.query.hours || '24', 10);
   const since = Date.now() - hours * 60 * 60 * 1000;
@@ -529,7 +546,13 @@ function validateMonitorConfig(body) {
   if (body.group !== undefined && body.group !== null && (typeof body.group !== 'string' || body.group.length > 60)) {
     return 'group должна быть строкой до 60 символов';
   }
-  if (!['http', 'telegram_bot'].includes(body.type)) return 'type должен быть "http" или "telegram_bot"';
+  if (!['http', 'telegram_bot', 'tickets'].includes(body.type)) return 'type должен быть "http", "telegram_bot" или "tickets"';
+  if (body.type === 'tickets') {
+    if (!parseTicketUrl(body.url)) return 'Нужна ссылка на виджет вида https://widget.afisha.yandex.kz/w/sessions/...?clientKey=...';
+    if (!Number.isInteger(body.intervalSec) || body.intervalSec < MIN_INTERVAL_SEC) return `Для билетов интервал проверки должен быть не меньше ${MIN_INTERVAL_SEC} секунд`;
+    const t = body.tickets && body.tickets.threshold;
+    if (t !== undefined && (!Number.isInteger(t) || t < 0 || t > 1000000)) return 'Порог билетов должен быть целым числом от 0';
+  }
   if (body.type === 'http' && !body.url) return 'url обязателен для type: "http"';
   if (body.type === 'telegram_bot' && !body.botToken) return 'botToken обязателен для type: "telegram_bot"';
   if (body.crawl && typeof body.crawl === 'object') {
@@ -589,6 +612,7 @@ app.delete('/api/config/monitors/:id', async (req, res) => {
   delete lastRunMap[req.params.id];
   delete lastCrawlRunMap[req.params.id];
   await clearCrawlData(req.params.id).catch(() => {});
+  await clearTicketData(req.params.id).catch(() => {});
 
   res.json({ ok: true });
 });
