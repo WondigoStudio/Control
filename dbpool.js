@@ -66,7 +66,7 @@ function isInfraError(e) {
   const msg = String(e.message || '');
   if (/^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ECONNABORTED|EHOSTUNREACH|ENETUNREACH|CERT_|DEPTH_ZERO|SELF_SIGNED)/.test(code)) return true;
   if (/^(08|53|57P0|28|3D|25006)/.test(code)) return true; // соединение, ресурсы (диск, память, лимит подключений), остановка сервера, доступ, нет БД, только чтение
-  return /connection terminated|timeout exceeded when trying to connect|connect ETIMEDOUT|Connection terminated|server closed the connection|too many (clients|connections)|quota|limit (has been )?exceeded|exceeded .*(limit|quota)|size limit|storage limit|compute time|project .*(suspend|disabled|deleted)|endpoint .*(disabled|suspend)|no space left|read-only transaction|could not extend file/i.test(msg);
+  return /connection terminated|timeout exceeded when trying to connect|connect ETIMEDOUT|Connection terminated|server closed the connection|too many (clients|connections)|quota|limit (has been )?exceeded|exceeded .*(limit|quota)|size limit|storage limit|compute time|project .*(suspend|disabled|deleted)|endpoint .*(disabled|suspend)|no space left|tenant or user not found|tenant\/user .*not found|max ?clients|read-only transaction|could not extend file/i.test(msg);
 }
 
 class FailoverPool {
