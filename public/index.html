@@ -88,6 +88,14 @@
           </div>
         </div>
 
+        <div class="form-row" id="row_ticketSoldBefore" hidden>
+          <label for="f_ticketSoldBefore">Продано до начала учёта, билетов</label>
+          <input type="number" id="f_ticketSoldBefore" value="0" min="0">
+          <div style="font-size:11px;color:var(--text-dim);margin-top:6px;line-height:1.5;">
+            Прибавится к счётчику продаж. Точное число знает организатор. Если не знаете, оставьте 0.
+          </div>
+        </div>
+
         <div class="form-row" id="row_botToken" hidden>
           <label>Токен бота</label>
           <input type="text" id="f_botToken" placeholder="123456:AAH...">
@@ -285,6 +293,15 @@
           <div class="tickets-note" id="ticketsNote"></div>
         </div>
         <div class="tickets-chart" id="ticketsChart"></div>
+        <h3 class="section-label">Продано билетов</h3>
+        <div class="tickets-head tickets-sold">
+          <div class="tickets-now" id="ticketsSold">—</div>
+          <div class="tickets-note" id="ticketsSoldNote"></div>
+        </div>
+        <details class="tickets-table">
+          <summary>Продажи по дням</summary>
+          <div id="ticketsSalesTable"></div>
+        </details>
         <h3 class="section-label">По категориям</h3>
         <div class="tickets-cats" id="ticketsCats"></div>
         <button class="sort-btn" id="ticketsCatsRefresh" hidden>Обновить остаток</button>

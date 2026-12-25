@@ -63,6 +63,22 @@ assert.deepStrictEqual(parseHallplan(JSON.stringify({ result: { hallplan: { leve
   [{ name: 'Взрослый', remaining: 354, value: 2500000, currency: 'kzt' }]);
 assert.strictEqual(parseEventSessions(JSON.stringify({ result: { venues: { items: [{ sessions: [{ id: 7, sessionDate: 'd', availableSeatCount: 3, prices: [] }] }] } } }))[0].id, '7');
 
+// счётчик продаж
+const { countSales, salesView } = require('../tickets');
+let sales = null;
+const sell = (remaining, saleStatus = 'available', day = 1) => { sales = countSales(sales, { remaining, saleStatus }, Date.UTC(2026, 11, day, 12)); return [sales.sold, sales.added]; };
+const salesSeq = [
+  [[522], 0, 0], [[517], 5, 0], [[519], 3, 0], // двое вернули бронь
+  [[0], 3, 0], [[518], 4, 0], // сбой на одну проверку не считаем
+  [[400], 4, 0], [[399], 123, 0], // крупная покупка подтвердилась
+  [[599], 123, 0], [[598], 123, 199], // добавили билеты
+  [[0, 'closed'], 123, 199], [[590, 'available', 2], 131, 199], // закрытая продажа счёт не трогает
+];
+for (const [args, sold, added] of salesSeq) assert.deepStrictEqual(sell(...args), [sold, added], `счётчик: ${args}`);
+const view = salesView({ tickets: { soldBefore: 1000 } }, { sales_json: JSON.stringify(sales) }, Date.UTC(2026, 11, 2, 13));
+assert.deepStrictEqual([view.total, view.today, view.days], [1131, 8, [{ day: '2026-12-02', sold: 8 }, { day: '2026-12-01', sold: 123 }]]);
+assert.strictEqual(salesView({}, null), null);
+
 // сжатый ответ, как у CDN Яндекса: через настоящий HTTP
 const http = require('http');
 const zlib = require('zlib');

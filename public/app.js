@@ -42,6 +42,7 @@ function updateFormFieldsVisibility() {
   document.getElementById('f_url').placeholder = isTickets ? 'https://widget.afisha.yandex.kz/w/sessions/...?clientKey=...' : 'https://example.com';
   document.getElementById('row_ticketThreshold').hidden = !isTickets;
   document.getElementById('row_ticketStep').hidden = !isTickets;
+  document.getElementById('row_ticketSoldBefore').hidden = !isTickets;
   for (const id of ['row_hosting', 'row_recovery', 'row_failover']) document.getElementById(id).hidden = isTickets;
   document.getElementById('row_botToken').hidden = type !== 'telegram_bot';
   document.getElementById('row_expectedStatus').hidden = type !== 'http';
@@ -68,6 +69,7 @@ async function openMonitorForm(monitor) {
   document.getElementById('f_type').value = monitor ? monitor.type : 'http';
   document.getElementById('f_url').value = monitor && monitor.url ? monitor.url : '';
   document.getElementById('f_ticketThreshold').value = monitor && monitor.tickets && Number.isInteger(monitor.tickets.threshold) ? monitor.tickets.threshold : 100;
+  document.getElementById('f_ticketSoldBefore').value = monitor && monitor.tickets && Number.isInteger(monitor.tickets.soldBefore) ? monitor.tickets.soldBefore : 0;
   document.getElementById('f_ticketStep').value = monitor && monitor.tickets && Number.isInteger(monitor.tickets.changeStep) ? monitor.tickets.changeStep : 1;
   document.getElementById('f_botToken').value = monitor && monitor.botToken ? monitor.botToken : '';
   document.getElementById('f_intervalSec').value = monitor && monitor.intervalSec ? monitor.intervalSec : 60;
@@ -150,7 +152,7 @@ function buildMonitorPayload() {
     payload.url = document.getElementById('f_url').value.trim();
     const threshold = parseInt(document.getElementById('f_ticketThreshold').value, 10);
     const changeStep = parseInt(document.getElementById('f_ticketStep').value, 10);
-    payload.tickets = { threshold: Number.isNaN(threshold) ? 100 : threshold, changeStep: Number.isNaN(changeStep) ? 1 : changeStep };
+    payload.tickets = { threshold: Number.isNaN(threshold) ? 100 : threshold, changeStep: Number.isNaN(changeStep) ? 1 : changeStep, soldBefore: parseInt(document.getElementById('f_ticketSoldBefore').value, 10) || 0 };
   } else {
     payload.botToken = document.getElementById('f_botToken').value.trim();
   }
@@ -763,6 +765,7 @@ async function renderTickets(m) {
   const table = document.getElementById('ticketsTable');
   chart.replaceChildren();
   table.replaceChildren();
+  renderTicketSales(data && data.sales);
   renderTicketCategories(data && data.categories, samples.length ? samples[samples.length - 1].remaining : null);
   if (!samples.length) {
     now.textContent = '—';
@@ -794,6 +797,32 @@ async function renderTickets(m) {
     row.append(time, value);
     table.append(row);
   }
+}
+
+function renderTicketSales(s) {
+  const n = (v) => v.toLocaleString('ru-RU').replace('-', '−');
+  const date = (d) => d.split('-').reverse().join('.');
+  const table = document.getElementById('ticketsSalesTable');
+  table.replaceChildren();
+  document.getElementById('ticketsSold').textContent = s ? n(s.total) : '—';
+  const note = document.getElementById('ticketsSoldNote');
+  if (!s) { note.textContent = 'Счёт начнётся с ближайшей удачной проверки.'; return; }
+  note.textContent = [
+    `сегодня ${n(s.today)}`,
+    s.before ? `из них ${n(s.before)} до начала учёта` : `считаем с ${fmtTime(s.since)}`,
+    s.added ? `добавлено в продажу ${n(s.added)}` : '',
+    s.pending ? 'крупное изменение ждёт подтверждения следующей проверкой' : '',
+  ].filter(Boolean).join(' · ');
+  for (const d of s.days) {
+    const row = document.createElement('div');
+    const day = document.createElement('span');
+    const sold = document.createElement('span');
+    day.textContent = date(d.day);
+    sold.textContent = n(d.sold);
+    row.append(day, sold);
+    table.append(row);
+  }
+  if (!s.days.length) table.textContent = 'Продаж пока не было.';
 }
 
 function renderTicketCategories(cats, total) {

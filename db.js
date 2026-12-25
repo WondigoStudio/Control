@@ -235,6 +235,7 @@ async function applySchema(pool) {
     ALTER TABLE ticket_state ADD COLUMN IF NOT EXISTS prices_json TEXT;
     ALTER TABLE ticket_state ADD COLUMN IF NOT EXISTS known_json TEXT;
     ALTER TABLE ticket_state ADD COLUMN IF NOT EXISTS categories_json TEXT;
+    ALTER TABLE ticket_state ADD COLUMN IF NOT EXISTS sales_json TEXT;
   `);
 
   console.log('[db] Postgres: схема инициализирована');
@@ -472,13 +473,13 @@ async function getTicketState(monitorId) {
 
 async function setTicketState(monitorId, s) {
   await run(
-    `INSERT INTO ticket_state (monitor_id, updated_ts, last_remaining, last_sale_status, low_notified, notified_sale_status, notified_remaining, prices_json, known_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO ticket_state (monitor_id, updated_ts, last_remaining, last_sale_status, low_notified, notified_sale_status, notified_remaining, prices_json, known_json, sales_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(monitor_id) DO UPDATE SET updated_ts = excluded.updated_ts, last_remaining = excluded.last_remaining,
        last_sale_status = excluded.last_sale_status, low_notified = excluded.low_notified,
        notified_sale_status = excluded.notified_sale_status, notified_remaining = excluded.notified_remaining,
-       prices_json = excluded.prices_json, known_json = excluded.known_json`,
-    [monitorId, s.ts, s.remaining, s.saleStatus, s.lowNotified || 0, s.notifiedSaleStatus ?? null, s.notifiedRemaining ?? null, s.pricesJson ?? null, s.knownJson ?? null]
+       prices_json = excluded.prices_json, known_json = excluded.known_json, sales_json = excluded.sales_json`,
+    [monitorId, s.ts, s.remaining, s.saleStatus, s.lowNotified || 0, s.notifiedSaleStatus ?? null, s.notifiedRemaining ?? null, s.pricesJson ?? null, s.knownJson ?? null, s.salesJson ?? null]
   );
 }
 
