@@ -424,8 +424,8 @@ app.post('/api/monitors/:id/tickets/categories', async (req, res) => {
   const monitor = monitors.find((m) => m.id === req.params.id);
   if (!monitor || monitor.type !== 'tickets') return res.status(404).json({ error: 'Монитор билетов не найден' });
   try {
-    await updateCategories(monitor, req.body && req.body.text);
-    res.json({ ok: true });
+    const r = await updateCategories(monitor, req.body && req.body.text);
+    res.json({ ok: true, changed: r.changed, updatedAt: r.ts });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }

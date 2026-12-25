@@ -559,6 +559,8 @@ async function openDetail(m) {
   [...periodSwitch.children].forEach((b) => b.classList.toggle('active', b.dataset.hours === '24'));
   detail.hidden = false;
   detailTitle.textContent = m.name;
+  document.getElementById('ticketsCatsRefreshMsg').textContent = '';
+  document.getElementById('ticketsCatsMsg').textContent = '';
   touchActivity(); // осознанный клик по карточке — считается активностью для inactivity-дайджеста
   document.getElementById('checkNowResult').hidden = true;
   await loadDetail(m);
@@ -795,6 +797,7 @@ async function renderTickets(m) {
 
 function renderTicketCategories(cats, total) {
   const box = document.getElementById('ticketsCats');
+  document.getElementById('ticketsCatsRefresh').hidden = !(cats && cats.updatedAt);
   const div = (cls, text) => { const d = document.createElement('div'); d.className = cls; if (text !== undefined) d.textContent = text; return d; };
   if (!cats || !cats.items.length) { box.replaceChildren(div('tickets-note', 'Категории появятся после ближайшей проверки.')); return; }
   const signs = { kzt: '₸', rub: '₽', byn: 'Br' };
@@ -812,29 +815,36 @@ function renderTicketCategories(cats, total) {
   let note = 'Остаток по категориям ещё не загружен, показаны только цены.';
   if (cats.updatedAt) {
     const sum = cats.items.reduce((a, c) => a + (c.remaining || 0), 0);
-    note = `Числа на ${fmtTime(cats.updatedAt)}, сами не обновляются.`;
+    note = `Числа на ${fmtTime(cats.updatedAt)}, обновляются кнопкой.`;
     if (cats.previousAt) note += ` Изменения показаны с ${fmtTime(cats.previousAt)}.`;
     if (total !== null && total !== sum) note += ` Тогда всего было ${sum.toLocaleString('ru-RU')}, сейчас ${total.toLocaleString('ru-RU')}.`;
   }
   box.replaceChildren(...rows, div('tickets-note', note));
 }
 
-document.getElementById('ticketsCatsBtn').addEventListener('click', async () => {
-  if (!currentMonitor) return;
+// text пустой - Control возьмёт ссылку, сохранённую в прошлый раз
+async function updateTicketCategories(btn, msg, text) {
+  if (!currentMonitor) return false;
   const m = currentMonitor;
-  const input = document.getElementById('ticketsCatsInput');
-  const msg = document.getElementById('ticketsCatsMsg');
-  const btn = document.getElementById('ticketsCatsBtn');
   btn.disabled = true;
   msg.textContent = 'Загружаю…';
   try {
-    const res = await fetch(`/api/monitors/${m.id}/tickets/categories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: input.value }) });
+    const res = await fetch(`/api/monitors/${m.id}/tickets/categories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `ошибка ${res.status}`);
-    input.value = '';
-    msg.textContent = 'Готово, категории обновлены.';
+    msg.textContent = data.changed ? 'Готово, числа обновлены.'
+      : `Числа прежние, данные Яндекса на ${fmtTime(data.updatedAt)}. Если это давно, откройте страницу билетов и нажмите ещё раз.`;
     await renderTickets(m);
-  } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
+    return true;
+  } catch (e) { msg.textContent = e.message; return false; } finally { btn.disabled = false; }
+}
+
+document.getElementById('ticketsCatsRefresh').addEventListener('click', (e) => updateTicketCategories(e.target, document.getElementById('ticketsCatsRefreshMsg'), ''));
+document.getElementById('ticketsCatsBtn').addEventListener('click', async (e) => {
+  const input = document.getElementById('ticketsCatsInput');
+  const msg = document.getElementById('ticketsCatsMsg');
+  if (!input.value.trim()) { msg.textContent = 'Вставьте ответ hallplan или ссылку из него.'; return; }
+  if (await updateTicketCategories(e.target, msg, input.value)) input.value = '';
 });
 
 function drawTicketsChart(box, samples, threshold, hours) {
