@@ -1,10 +1,25 @@
 const http = require('http');
 const https = require('https');
+const zlib = require('zlib');
 const { URL } = require('url');
+
+const MAX_DECODED = 20 * 1024 * 1024; // защита от "архивной бомбы"
+
+// CDN Яндекса отдаёт файлы сжатыми, даже если мы этого не просили
+function decodeBody(buf, encoding) {
+  const enc = String(encoding || '').trim().toLowerCase();
+  const opts = { maxOutputLength: MAX_DECODED };
+  if (!buf.length) return buf;
+  if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf, opts);
+  if (enc === 'br') return zlib.brotliDecompressSync(buf, opts);
+  if (enc === 'deflate') return zlib.inflateSync(buf, opts);
+  return buf;
+}
 
 // Выполняет HTTP(S)-запрос через низкоуровневые модули Node,
 // чтобы зафиксировать время каждого этапа: DNS, TCP-подключение, TLS, ответ сервера.
-function timingFetch(url, { timeoutMs = 8000 } = {}) {
+// decode: распаковать сжатый ответ. По умолчанию выключено, чтобы у обычных мониторов не изменился размер ответа.
+function timingFetch(url, { timeoutMs = 8000, decode = false } = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const isHttps = parsed.protocol === 'https:';
@@ -28,10 +43,14 @@ function timingFetch(url, { timeoutMs = 8000 } = {}) {
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => {
           marks.total = Date.now() - start;
+          let body = Buffer.concat(chunks);
+          if (decode) {
+            try { body = decodeBody(body, res.headers['content-encoding']); } catch (e) { return reject(new Error('Не удалось распаковать ответ: ' + e.message)); }
+          }
           resolve({
             statusCode: res.statusCode,
             headers: res.headers,
-            body: Buffer.concat(chunks).toString('utf-8'),
+            body: body.toString('utf-8'),
             timing: marks,
           });
         });

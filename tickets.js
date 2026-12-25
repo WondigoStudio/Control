@@ -78,7 +78,7 @@ async function fetchEventSessions(target, regionId, timeoutMs) {
   if (!target.eventId || !regionId) return null;
   const q = new URLSearchParams({ clientKey: target.clientKey, offset: '0', limit: '20', region_id: String(regionId), dateFrom: isoDay(Date.now()), dateTo: isoDay(Date.now() + 370 * 24 * 60 * 60 * 1000) });
   try {
-    const res = await timingFetch(`https://${target.host}/api/tickets/v1/events/${target.eventId}/venues/sessions?${q}`, { timeoutMs });
+    const res = await timingFetch(`https://${target.host}/api/tickets/v1/events/${target.eventId}/venues/sessions?${q}`, { timeoutMs, decode: true });
     if (res.statusCode !== 200) return null;
     return parseEventSessions(res.body);
   } catch { return null; }
@@ -114,7 +114,7 @@ async function updateCategories(monitor, text) {
   const old = parseJson(state && state.categories_json);
   const url = String(text || '').trim() ? parseHallplanUrl(text) : old && old.url;
   if (!url) throw new Error('Нужна ссылка из ответа hallplan вида https://….svc.cdn.yandex.net/hallplans/…');
-  const res = await timingFetch(url, { timeoutMs: 15000 });
+  const res = await timingFetch(url, { timeoutMs: 15000, decode: true });
   if (res.statusCode !== 200) throw new Error(`Яндекс ответил HTTP ${res.statusCode}. Возможно, ссылка устарела: обновите страницу билетов и возьмите новую`);
   const items = parseHallplan(res.body);
   // Время самого файла честнее времени запроса: Яндекс может не обновлять его, пока страницу никто не открывает.
@@ -139,7 +139,7 @@ async function checkTickets(monitor) {
   if (!target) return { ok: false, responseMs: 0, statusCode: null, error: 'Неверная ссылка на виджет Яндекс Билетов', contentOk: null };
   const url = `https://${target.host}/api/tickets/v1/sessions/${encodeURIComponent(target.sessionKey)}?clientKey=${encodeURIComponent(target.clientKey)}`;
   try {
-    const res = await timingFetch(url, { timeoutMs: monitor.timeoutMs || 8000 });
+    const res = await timingFetch(url, { timeoutMs: monitor.timeoutMs || 8000, decode: true });
     const base = { responseMs: Date.now() - start, statusCode: res.statusCode, timing: res.timing, contentOk: null };
     if (res.statusCode !== 200) return { ...base, ok: false, error: `Яндекс Билеты ответили HTTP ${res.statusCode}` };
     try {
