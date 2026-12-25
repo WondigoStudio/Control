@@ -12,7 +12,7 @@ for (const bad of ['', 'x', good.replace('https', 'http'), good.replace('widget.
 }
 
 const body = (s) => JSON.stringify({ status: 'success', result: { session: s } });
-assert.deepStrictEqual(parseTicketResponse(body({ availableSeatCount: 522, saleStatus: 'available' })), { remaining: 522, saleStatus: 'available' });
+assert.deepStrictEqual(parseTicketResponse(body({ availableSeatCount: 522, saleStatus: 'available' })), { remaining: 522, saleStatus: 'available', prices: [], regionId: null });
 assert.throws(() => parseTicketResponse('<html>'), /не JSON/);
 assert.throws(() => parseTicketResponse(body({ saleStatus: 'available' })), /нет остатка/);
 assert.throws(() => parseTicketResponse('{"status":"error","statusCode":"MISSING_ANTIBOT_TOKEN"}'), /MISSING_ANTIBOT_TOKEN/);
@@ -32,4 +32,34 @@ assert.strictEqual(step(300), 'opened');
 prev = null;
 assert.strictEqual(step(50, 'closed'), '', 'первый запуск при закрытой продаже молчит');
 assert.strictEqual(step(50), 'opened,low');
+
+// категории: первая проверка молчит, дальше только новое и пропавшее
+const { decideCategories, buildMessage, parseHallplanUrl, parseHallplan, parseEventSessions } = require('../tickets');
+const kzt = (...v) => v.map((value) => ({ value, currency: 'kzt' }));
+let known = null;
+const cat = (prices, sessions, extra) => {
+  const d = decideCategories(known, { saleStatus: 'available', remaining: 10, prices: kzt(...prices), sessions: sessions && sessions.map((id) => ({ id, date: '2027-06-25T10:00+05:00', remaining: 5, prices: [] })), ...extra });
+  known = JSON.parse(JSON.stringify(d.known));
+  return d.events.map((e) => e.kind).join(',');
+};
+assert.strictEqual(cat([2500000, 1500000], null), '');
+assert.strictEqual(cat([2500000, 1500000], ['1']), '', 'первый удачный список дней молчит');
+assert.strictEqual(cat([2500000, 1500000, 900000], ['1']), 'newPrice');
+assert.strictEqual(cat([2500000, 900000], ['1', '2']), 'gonePrice,newSession');
+assert.strictEqual(cat([2500000, 900000], null), '');
+assert.strictEqual(cat([], ['1', '2']), '', 'пустой список цен - не пропажа');
+assert.strictEqual(cat([], ['1', '2'], { saleStatus: 'closed' }), '');
+assert.strictEqual(cat([2500000, 1500000, 900000], ['1', '2']), 'backPrice');
+
+const [subject, text] = buildMessage({ name: 'CC' }, { remaining: 486, saleStatus: 'available' }, [{ kind: 'change' }, { kind: 'newPrice', price: kzt(900000)[0] }], { baseline: 522, threshold: 100 });
+assert.ok(/^🆕 CC: новая категория билетов, 9.000 ₸$/.test(subject), subject);
+assert.ok(text.includes('Осталось: 486 (было 522, −36)'), text);
+
+const cdn = 'https://abc123.svc.cdn.yandex.net/hallplans/' + 'a6'.repeat(32);
+assert.strictEqual(parseHallplanUrl(cdn), cdn);
+assert.strictEqual(parseHallplanUrl(JSON.stringify({ status: 'completed', url: cdn })), cdn);
+for (const bad of ['', '{', 'http' + cdn.slice(5), cdn.replace('.yandex.net', '.yandex.net.evil.com'), cdn.replace('abc123.svc', 'evil.com/x.svc'), 'https://127.0.0.1/hallplans/' + 'a6'.repeat(32)]) assert.strictEqual(parseHallplanUrl(bad), null, bad);
+assert.deepStrictEqual(parseHallplan(JSON.stringify({ result: { hallplan: { levels: [{ name: 'Взрослый', availableSeatCount: 354, prices: [{ currencyCode: 'kzt', value: 2500000 }] }] } } })),
+  [{ name: 'Взрослый', remaining: 354, value: 2500000, currency: 'kzt' }]);
+assert.strictEqual(parseEventSessions(JSON.stringify({ result: { venues: { items: [{ sessions: [{ id: 7, sessionDate: 'd', availableSeatCount: 3, prices: [] }] }] } } }))[0].id, '7');
 console.log('ok');
