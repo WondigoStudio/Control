@@ -244,6 +244,7 @@ async function initDb() {
 function getDbStatus() { return pool.status(); }
 function setDbSwitchHandler(fn) { pool.onSwitch = fn; }
 async function recheckDbs() { return pool.recheck(); }
+const dbs = pool; // операции с базами: switchTo, merge, replace, sync, job
 
 // --- Экспорт для App Hub и очистка ---------------------------------------
 // Control не обязан хранить историю вечно: App Hub забирает записи по курсору
@@ -780,10 +781,12 @@ async function upsertMonitorConfig(id, configObj) {
      ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at`,
     [id, JSON.stringify(configObj), existing ? existing.created_at : now, now]
   );
+  pool.requestSync();
 }
 
 async function deleteMonitorConfig(id) {
   await run(`DELETE FROM monitor_configs WHERE id = ?`, [id]);
+  pool.requestSync();
 }
 
 async function countMonitorConfigs() {
@@ -953,6 +956,7 @@ async function getCrawlImagesForPage(monitorId, pageUrl) {
 
 module.exports = {
   initDb,
+  dbs,
   getDbStatus,
   setDbSwitchHandler,
   recheckDbs,

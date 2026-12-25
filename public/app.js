@@ -619,6 +619,125 @@ async function loadDetail(m) {
   await renderTickets(m);
 }
 
+// --- Базы данных ---
+
+const dbModal = document.getElementById('dbModal');
+let dbTimer = null;
+let dbLastJob = null;
+
+document.getElementById('dbBtn').addEventListener('click', () => { dbModal.hidden = false; dbLastJob = null; loadDbStatus(); });
+document.getElementById('dbModalClose').addEventListener('click', closeDbModal);
+dbModal.addEventListener('click', (e) => { if (e.target === dbModal) closeDbModal(); });
+document.getElementById('dbSyncBtn').addEventListener('click', () => dbAction('/api/db/sync', 'Проверяю базы и копирую…'));
+
+function closeDbModal() {
+  dbModal.hidden = true;
+  clearTimeout(dbTimer);
+}
+
+function showDbJob(text, isError) {
+  const box = document.getElementById('dbJob');
+  box.hidden = !text;
+  box.textContent = text || '';
+  box.classList.toggle('error', !!isError);
+}
+
+async function dbAction(url, message) {
+  showDbJob(message);
+  document.querySelectorAll('#dbModal .db-actions button, #dbSyncBtn').forEach((b) => { b.disabled = true; });
+  let error = null;
+  try {
+    const res = await fetch(url, { method: 'POST' });
+    if (!res.ok) error = (await res.json()).error || `Ошибка ${res.status}`;
+  } catch (e) { error = 'Нет связи с Control: ' + e.message; }
+  if (error) showDbJob(error, true);
+  else if (url.endsWith('/sync')) showDbJob('Готово, копии обновлены.');
+  await loadDbStatus(!!error);
+}
+
+const DB_TABLE_NAMES = { checks: 'проверки', incidents: 'инциденты', restart_log: 'перезапуски', crawl_changes: 'изменения сайтов', crawl_pages: 'страницы', crawl_images: 'картинки', ticket_samples: 'билеты' };
+
+function dbJobText(job) {
+  const names = { switch: 'Переход', merge: 'Объединение', replace: 'Замена копией' };
+  const title = `${names[job.kind] || 'Операция'} · ${job.label}`;
+  if (!job.finishedAt) return `${title}: идёт${job.step ? `, ${DB_TABLE_NAMES[job.step] || job.step}` : ''}${job.rows ? `, строк ${job.rows.toLocaleString('ru-RU')}` : ''}…`;
+  if (job.error) return `${title}: не получилось. ${job.error}`;
+  if (job.kind === 'switch') return `Готово: Control работает на ${job.result.to}.`;
+  if (job.kind === 'merge') return `Готово: добавлено строк ${job.result.rows.toLocaleString('ru-RU')}, мониторов ${job.result.monitors.length}.`;
+  return 'Готово: база стала копией активной.';
+}
+
+async function loadDbStatus(keepMessage) {
+  clearTimeout(dbTimer);
+  let data;
+  try {
+    const res = await fetch('/api/db-status');
+    if (!res.ok) throw new Error(`ошибка ${res.status}`);
+    data = await res.json();
+  } catch (e) {
+    showDbJob('Не удалось узнать состояние баз: ' + e.message, true);
+    return;
+  }
+  if (dbModal.hidden) return;
+  renderDbList(data);
+  // сообщение о завершении показываем один раз: для операции, которую видели в работе
+  if (data.job && !data.job.finishedAt) { dbLastJob = data.job.startedAt; showDbJob(dbJobText(data.job)); }
+  else if (data.job && (dbLastJob === data.job.startedAt || Date.now() + serverTimeOffset - data.job.finishedAt < 5000) && !keepMessage) {
+    dbLastJob = null;
+    showDbJob(dbJobText(data.job), !!data.job.error);
+    loadMonitors();
+  }
+  dbTimer = setTimeout(() => loadDbStatus(false), data.busy ? 1000 : 10000);
+}
+
+function renderDbList(data) {
+  const STATES = {
+    active: ['активна', 'ok'], standby: ['копия', 'ok'], pending: ['ещё не скопирована', 'dim'],
+    down: ['недоступна', 'bad'], foreign: ['свои данные', 'warn'],
+  };
+  document.getElementById('dbSyncBtn').disabled = data.busy;
+  const list = document.getElementById('dbList');
+  list.replaceChildren(...data.nodes.map((n) => {
+    const row = document.createElement('div');
+    row.className = 'db-row';
+    const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; row.append(d); return d; };
+    const head = add('db-head', '');
+    const name = document.createElement('strong');
+    name.textContent = n.label;
+    const chip = document.createElement('span');
+    const [title, cls] = STATES[n.state] || [n.state, 'dim'];
+    chip.className = `db-chip ${cls}`;
+    chip.textContent = title;
+    head.append(name, chip);
+
+    const facts = [];
+    if (n.sizeBytes !== null) facts.push(`${(n.sizeBytes / 1048576).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} МБ`);
+    if (n.checks !== null) facts.push(`проверок ${n.checks.toLocaleString('ru-RU')}`);
+    if (n.monitors !== null) facts.push(`мониторов ${n.monitors}`);
+    if (n.lastSync) facts.push(`скопировано ${fmtTime(n.lastSync)}`);
+    if (facts.length) add('db-facts', facts.join(' · '));
+    if (n.state === 'foreign') add('db-facts', `Здесь лежит своя история, это не копия.${n.newMonitors ? ` Мониторов, которых нет в активной базе: ${n.newMonitors}.` : ''} Control её не трогает, пока вы не решите, что с ней делать.`);
+    if (n.lastError && n.state !== 'active') add('db-error', n.lastError);
+
+    const actions = add('db-actions', '');
+    const button = (text, action, question, danger) => {
+      const b = document.createElement('button');
+      b.className = 'sort-btn' + (danger ? ' danger' : '');
+      b.textContent = text;
+      b.disabled = data.busy;
+      b.addEventListener('click', () => { if (confirm(question)) dbAction(`/api/db/${n.index}/${action}`, 'Начинаю…'); });
+      actions.append(b);
+    };
+    if (n.state === 'standby') button('Перейти на эту базу', 'switch', `Перейти на ${n.label}? Control докопирует последние данные и переключится. Запись остановится на несколько секунд.`);
+    if (n.state === 'foreign') {
+      button('Объединить данные', 'merge', `Забрать из ${n.label} мониторы и историю, которых нет в активной базе? После этого ${n.label} станет копией активной.`);
+      button('Стереть и сделать копией', 'replace', `Стереть ВСЕ данные Control в ${n.label} и записать туда копию активной базы? Вернуть стёртое нельзя.`, true);
+    }
+    if (!actions.childElementCount) actions.remove();
+    return row;
+  }));
+}
+
 // --- Остаток билетов ---
 
 async function renderTickets(m) {
