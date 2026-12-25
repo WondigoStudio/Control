@@ -8,6 +8,7 @@ const { checkMultiLocation } = require('./multiLocationCheck');
 const { timingFetch } = require('./timingFetch');
 const { runDiagnosticProbe, formatEvidenceBlock } = require('./diagnosticProbe');
 const { checkDomainExpiry } = require('./domainExpiry');
+const { checkTickets, processTickets } = require('./tickets');
 
 function checkSSLCert(hostname) {
   return new Promise((resolve) => {
@@ -298,6 +299,8 @@ async function runCheck(monitor) {
   let result;
   if (monitor.type === 'telegram_bot') {
     result = await checkTelegramBot(monitor);
+  } else if (monitor.type === 'tickets') {
+    result = await checkTickets(monitor);
   } else {
     result = await checkHttp(monitor);
   }
@@ -378,6 +381,15 @@ async function runCheck(monitor) {
     monitor.maintenance.enabled &&
     (!monitor.maintenance.until || Date.now() < monitor.maintenance.until)
   );
+
+  // Остаток билетов: своя история и свои уведомления. Ошибка здесь не должна ломать общую проверку.
+  if (result.tickets) {
+    try {
+      await processTickets(monitor, result.tickets, { muted: inMaintenance });
+    } catch (e) {
+      console.error(`[tickets] Ошибка для ${monitor.id}:`, e.message);
+    }
+  }
 
   const prevState = await getState(monitor.id);
   const { newStatus, statusChanged, consecutiveFails, restartAttempted, recoveryAttempts, recoveryExhaustedNotified } = await updateMonitorState(monitor.id, result.ok);

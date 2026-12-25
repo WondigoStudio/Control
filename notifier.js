@@ -123,4 +123,33 @@ async function notify(subject, text) {
   }
 }
 
-module.exports = { notify, formatNotifyTime, formatNotifyTimeShort };
+// --- Telegram (уведомления монитора билетов) ---
+// NOTIFY_BOT_TOKEN и NOTIFY_CHAT_ID: бот от @BotFather и id чата, куда писать.
+async function sendTelegram(text) {
+  const token = process.env.NOTIFY_BOT_TOKEN;
+  const chatId = process.env.NOTIFY_CHAT_ID;
+  if (!token || !chatId) return false;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+      timeout: 10000,
+    });
+    if (res.ok) return true;
+    const data = await res.json().catch(() => ({}));
+    console.error('[notify] Telegram не принял сообщение:', data.description || `HTTP ${res.status}`);
+  } catch (e) {
+    // в тексте ошибки node-fetch есть адрес запроса, а в нём токен
+    console.error('[notify] Ошибка отправки в Telegram:', String(e.message).split(token).join('***'));
+  }
+  return false;
+}
+
+// Билеты: Telegram, а если он не настроен или не ответил - почта.
+async function notifyTickets(subject, text) {
+  if (await sendTelegram(`${subject}\n\n${text}`)) return;
+  await notify(subject, text);
+}
+
+module.exports = { notifyTickets, notify, formatNotifyTime, formatNotifyTimeShort };

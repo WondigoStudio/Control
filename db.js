@@ -213,6 +213,26 @@ async function applySchema(pool) {
 
   await pool.query(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`);
 
+  // Остаток билетов (type: "tickets"): история для графика и последнее состояние для уведомлений.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ticket_samples (
+      id SERIAL PRIMARY KEY,
+      monitor_id TEXT NOT NULL,
+      ts BIGINT NOT NULL,
+      remaining INTEGER NOT NULL,
+      sale_status TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_ticket_samples_monitor_ts ON ticket_samples(monitor_id, ts);
+    CREATE TABLE IF NOT EXISTS ticket_state (
+      monitor_id TEXT PRIMARY KEY,
+      updated_ts BIGINT,
+      last_remaining INTEGER,
+      last_sale_status TEXT,
+      low_notified INTEGER DEFAULT 0,
+      notified_sale_status TEXT
+    );
+  `);
+
   console.log('[db] Postgres: схема инициализирована');
 }
 
@@ -296,6 +316,7 @@ async function pruneOldData(retentionDays, slimAfterDays) {
     out.checks = (await run(`DELETE FROM checks WHERE ts < ?`, [cutoff])).rowCount || 0;
     out.crawlChanges = (await run(`DELETE FROM crawl_changes WHERE ts < ?`, [cutoff])).rowCount || 0;
     out.incidents = (await run(`DELETE FROM incidents WHERE ended_at IS NOT NULL AND ended_at < ?`, [cutoff])).rowCount || 0;
+    await run(`DELETE FROM ticket_samples WHERE ts < ?`, [cutoff]);
     out.restarts = (await run(`DELETE FROM restart_log WHERE ts < ?`, [cutoff])).rowCount || 0;
   }
   return out;
@@ -436,6 +457,43 @@ async function upsertBotQueueState(monitorId, ts, pendingCount) {
 
 async function clearBotQueueState(monitorId) {
   await run(`DELETE FROM bot_queue_state WHERE monitor_id = ?`, [monitorId]);
+}
+
+// --- Остаток билетов ---
+
+async function getTicketState(monitorId) {
+  return qOne(`SELECT * FROM ticket_state WHERE monitor_id = ?`, [monitorId]);
+}
+
+async function setTicketState(monitorId, ts, remaining, saleStatus, lowNotified, notifiedSaleStatus) {
+  await run(
+    `INSERT INTO ticket_state (monitor_id, updated_ts, last_remaining, last_sale_status, low_notified, notified_sale_status)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(monitor_id) DO UPDATE SET updated_ts = excluded.updated_ts, last_remaining = excluded.last_remaining,
+       last_sale_status = excluded.last_sale_status, low_notified = excluded.low_notified,
+       notified_sale_status = excluded.notified_sale_status`,
+    [monitorId, ts, remaining, saleStatus, lowNotified || 0, notifiedSaleStatus ?? null]
+  );
+}
+
+async function addTicketSample(monitorId, ts, remaining, saleStatus) {
+  await run(`INSERT INTO ticket_samples (monitor_id, ts, remaining, sale_status) VALUES (?, ?, ?, ?)`, [monitorId, ts, remaining, saleStatus]);
+}
+
+async function getLastTicketSample(monitorId) {
+  return qOne(`SELECT ts, remaining, sale_status FROM ticket_samples WHERE monitor_id = ? ORDER BY ts DESC, id DESC LIMIT 1`, [monitorId]);
+}
+
+// Точки за период плюс одна последняя до него: без неё график начинался бы с пустоты.
+async function getTicketSamples(monitorId, since) {
+  const before = await qOne(`SELECT ts, remaining, sale_status FROM ticket_samples WHERE monitor_id = ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT 1`, [monitorId, since]);
+  const rows = await q(`SELECT ts, remaining, sale_status FROM ticket_samples WHERE monitor_id = ? AND ts >= ? ORDER BY ts, id`, [monitorId, since]);
+  return before ? [{ ...before, ts: since }, ...rows] : rows;
+}
+
+async function clearTicketData(monitorId) {
+  await run(`DELETE FROM ticket_samples WHERE monitor_id = ?`, [monitorId]);
+  await run(`DELETE FROM ticket_state WHERE monitor_id = ?`, [monitorId]);
 }
 
 // --- Activity / inactivity digest state ---
@@ -947,6 +1005,12 @@ module.exports = {
   getTrendState,
   upsertTrendState,
   clearTrendState,
+  getTicketState,
+  setTicketState,
+  addTicketSample,
+  getLastTicketSample,
+  getTicketSamples,
+  clearTicketData,
   getBotQueueState,
   upsertBotQueueState,
   clearBotQueueState,

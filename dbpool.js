@@ -28,7 +28,7 @@ const QUERY_TIMEOUT_MS = 30000;
 // что копируем в запасные базы (маленькие таблицы: настройки и текущие состояния)
 const SYNC_TABLES = [
   'monitor_configs', 'monitor_state', 'ssl_status', 'domain_status',
-  'trend_state', 'bot_queue_state', 'activity_state', 'crawl_state',
+  'trend_state', 'bot_queue_state', 'activity_state', 'crawl_state', 'ticket_state',
 ];
 
 function parseUrls(env) {
