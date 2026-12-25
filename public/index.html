@@ -19,6 +19,7 @@
       <span class="divider">/</span>
       <span id="summaryText">загрузка…</span>
       <button class="sort-btn" id="sortBtn">по надёжности</button>
+      <button class="sort-btn" id="dbBtn">базы данных</button>
       <button class="sort-btn" id="addMonitorBtn">+ добавить</button>
       <button class="sort-btn" id="logoutBtn">выйти</button>
     </div>
@@ -29,6 +30,17 @@
   <main class="grid" id="grid">
     <!-- карточки мониторов рендерятся сюда -->
   </main>
+
+  <div class="detail" id="dbModal" hidden>
+    <div class="detail__panel">
+      <button class="detail__close detail__close--floating" id="dbModalClose" aria-label="Закрыть">×</button>
+      <h2>Базы данных</h2>
+      <p class="db-hint">Control работает с одной базой, остальные хранят её полную копию. Перейти на копию можно в любой момент, данные не потеряются.</p>
+      <div class="db-job" id="dbJob" role="status" hidden></div>
+      <div id="dbList"></div>
+      <button class="sort-btn" id="dbSyncBtn">Проверить и скопировать сейчас</button>
+    </div>
+  </div>
 
   <div class="detail" id="monitorFormModal" hidden>
     <div class="detail__panel">

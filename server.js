@@ -13,7 +13,7 @@ const { maybeSendInactivityReport, touchActivity } = require('./inactivityReport
 const { runCrawl, getCrawlProgress } = require('./crawler');
 const { parseTicketUrl, thresholdOf, MIN_INTERVAL_SEC } = require('./tickets');
 const {
-  initDb, getDbStatus, setDbSwitchHandler, recheckDbs,
+  initDb, dbs, getDbStatus, setDbSwitchHandler, recheckDbs,
   getLastCheck, getHistory, getHistoryAggregated, getUptimePercent,
   getResponseStats, getSSLStatus, getDailyUptime, getMonitorSummary,
   getRestartLog, saveMultiLocationResult, getMultiLocationResult, getIncidentsForMonitor,
@@ -249,7 +249,24 @@ app.get('/api/monitors', async (req, res) => {
 });
 
 // --- Состояние баз данных (основная и запасные) ---
-app.get('/api/db-status', (req, res) => res.json({ now: Date.now(), nodes: getDbStatus() }));
+app.get('/api/db-status', (req, res) => res.json({ now: Date.now(), busy: dbs.busy, job: dbs.job, nodes: getDbStatus() }));
+
+// Операции идут в фоне: копирование может занять минуты. Ход виден в /api/db-status (job).
+const DB_ACTIONS = { switch: 'switchTo', merge: 'merge', replace: 'replace' };
+app.post('/api/db/:index/:action', (req, res) => {
+  const method = DB_ACTIONS[req.params.action];
+  const index = Number(req.params.index);
+  const node = Number.isInteger(index) ? getDbStatus()[index] : null;
+  if (!method || !node) return res.status(404).json({ error: 'Нет такой базы или действия' });
+  if (node.active) return res.status(400).json({ error: 'Эта база уже активна' });
+  if (dbs.busy) return res.status(409).json({ error: 'Сейчас уже идёт операция с базами, попробуйте через минуту' });
+  dbs[method](index).catch((e) => console.error(`[db] ${req.params.action}:`, e.message));
+  res.status(202).json({ ok: true });
+});
+app.post('/api/db/sync', async (req, res) => {
+  if (dbs.busy) return res.status(409).json({ error: 'Сейчас уже идёт операция с базами, попробуйте через минуту' });
+  try { await recheckDbs(); await dbs.sync(); res.json({ ok: true }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.post('/api/db-status/recheck', async (req, res) => {
   try { res.json({ now: Date.now(), nodes: await recheckDbs() }); } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -709,8 +726,13 @@ async function start() {
   // при переключении на запасную базу сообщаем владельцу (если уведомления настроены)
   setDbSwitchHandler(async (from, to, err) => {
     const { notify } = require('./notifier');
-    await notify('База данных переключена', `Основная база ${from.label} недоступна (${String(err && err.message || err).slice(0, 200)}). Теперь Control работает на ${to.label}. История проверок на новой базе начинается заново; настройки мониторов скопированы.`);
+    await notify('База данных переключена', `Основная база ${from.label} недоступна (${String(err && err.message || err).slice(0, 200)}). Теперь Control работает на ${to.label}. История и настройки там есть по состоянию на последнее копирование. Когда прежняя база снова заработает, Control сам вернёт из неё недостающие строки.`);
   });
+  dbs.onForeign = async (node, info) => {
+    const { notify } = require('./notifier');
+    await notify('⚠️ Найдена база со своими данными', `В базе ${node.label} лежит своя история: проверок ${info.checks}, мониторов, которых нет в активной базе: ${info.newMonitors}. Control её не трогает. Откройте в панели «Базы данных» и выберите, объединить данные или заменить копией.`);
+  };
+  dbs.onData = loadMonitorsFromDb;
   await initDb();
   await migrateFromFileIfNeeded();
   await loadMonitorsFromDb();

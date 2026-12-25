@@ -1103,3 +1103,21 @@ html, body {
 .tickets-table summary { cursor: pointer; font-size: 13px; color: var(--text-dim); }
 .tickets-table > div { max-height: 180px; overflow-y: auto; margin: 8px 0 16px; }
 .tickets-table > div > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 12px; border-bottom: 1px solid var(--panel-border); }
+
+/* --- Базы данных --- */
+.db-hint { font-size: 13px; line-height: 1.5; color: var(--text-dim); margin: 0 0 16px; }
+.db-job { font-size: 13px; line-height: 1.5; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--panel-border); border-radius: 6px; overflow-wrap: anywhere; }
+.db-job.error { color: var(--down); border-color: rgba(227,91,82,0.35); }
+.db-row { padding: 14px 0; border-top: 1px solid var(--panel-border); }
+.db-row:last-child { margin-bottom: 8px; }
+.db-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.db-head strong { font-size: 14px; overflow-wrap: anywhere; min-width: 0; }
+.db-chip { font-size: 12px; white-space: nowrap; color: var(--text-dim); }
+.db-chip.ok { color: var(--up); }
+.db-chip.warn { color: var(--accent); }
+.db-chip.bad { color: var(--down); }
+.db-facts { font-size: 12px; line-height: 1.5; color: var(--unknown); margin-top: 4px; }
+.db-error { font-size: 12px; color: var(--down); margin-top: 4px; overflow-wrap: anywhere; }
+.db-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sort-btn.danger { color: var(--down); }
+.sort-btn:disabled { opacity: 0.5; cursor: default; }
