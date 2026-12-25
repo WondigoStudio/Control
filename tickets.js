@@ -107,18 +107,26 @@ function parseHallplan(body) {
   });
 }
 
+// Адрес файла у сеанса постоянный, меняется содержимое. Поэтому ссылку достаточно вставить один раз:
+// с пустым text берём сохранённую. Вызывается только по кнопке в панели.
 async function updateCategories(monitor, text) {
-  const url = parseHallplanUrl(text);
+  const state = await getTicketState(monitor.id);
+  const old = parseJson(state && state.categories_json);
+  const url = String(text || '').trim() ? parseHallplanUrl(text) : old && old.url;
   if (!url) throw new Error('Нужна ссылка из ответа hallplan вида https://….svc.cdn.yandex.net/hallplans/…');
   const res = await timingFetch(url, { timeoutMs: 15000 });
   if (res.statusCode !== 200) throw new Error(`Яндекс ответил HTTP ${res.statusCode}. Возможно, ссылка устарела: обновите страницу билетов и возьмите новую`);
   const items = parseHallplan(res.body);
-  const state = await getTicketState(monitor.id);
-  const old = parseJson(state && state.categories_json);
-  if (old && old.url === url) throw new Error('Это та же ссылка, что и в прошлый раз. Обновите страницу билетов и скопируйте новую');
-  const next = { ts: Date.now(), url, items, prev: old ? { ts: old.ts, items: old.items } : null };
+  // Время самого файла честнее времени запроса: Яндекс может не обновлять его, пока страницу никто не открывает.
+  const ts = Date.parse(res.headers && res.headers['last-modified']) || Date.now();
+  if (old && old.url === url && JSON.stringify(old.items) === JSON.stringify(items)) {
+    const same = { ...old, ts: Math.max(old.ts, ts) };
+    await setTicketCategories(monitor.id, JSON.stringify(same));
+    return { ...same, changed: false };
+  }
+  const next = { ts, url, items, prev: old ? { ts: old.ts, items: old.items } : null };
   await setTicketCategories(monitor.id, JSON.stringify(next));
-  return next;
+  return { ...next, changed: true };
 }
 
 function parseJson(text) {

@@ -287,17 +287,19 @@
         <div class="tickets-chart" id="ticketsChart"></div>
         <h3 class="section-label">По категориям</h3>
         <div class="tickets-cats" id="ticketsCats"></div>
-        <details class="tickets-table">
-          <summary>Обновить остаток по категориям</summary>
+        <button class="sort-btn" id="ticketsCatsRefresh" hidden>Обновить остаток</button>
+        <div class="tickets-note tickets-refresh-msg" id="ticketsCatsRefreshMsg" role="status"></div>
+        <details class="tickets-table" id="ticketsCatsSetup">
+          <summary>Указать ссылку на остаток по категориям</summary>
           <div class="tickets-update">
-            <p>Число по каждой категории Яндекс показывает только после проверки на бота, поэтому Control не может брать его сам.</p>
+            <p>Число по каждой категории Яндекс показывает только после проверки на бота, поэтому Control не берёт его сам. Ссылку нужно вставить один раз, дальше достаточно кнопки «Обновить остаток».</p>
             <ol>
               <li>Откройте страницу билетов, нажмите F12 и выберите «Сеть» (Network).</li>
               <li>Обновите страницу и найдите строку <code>hallplan</code>.</li>
               <li>Скопируйте содержимое вкладки «Ответ» и вставьте сюда.</li>
             </ol>
             <input type="text" id="ticketsCatsInput" aria-label="Ответ hallplan или ссылка из него" placeholder='{"status":"completed","url":"https://..."}'>
-            <button class="sort-btn" id="ticketsCatsBtn">Обновить</button>
+            <button class="sort-btn" id="ticketsCatsBtn">Сохранить</button>
             <div class="tickets-update-msg" id="ticketsCatsMsg" role="status"></div>
           </div>
         </details>
